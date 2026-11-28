@@ -19,6 +19,8 @@ const MERGE = "urn:audioplugins:test:merge"
 const SIDEG = "urn:audioplugins:test:sidegain"
 const NG = "urn:audioplugins:test:notegain"
 
+include("lv2_native_exports_tests.jl")
+
 @testset "AudioPlugins / LV2" begin
 
     @testset "the host comes prebuilt, the test plugins do not" begin
