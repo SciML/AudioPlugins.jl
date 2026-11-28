@@ -18,6 +18,7 @@ run_tests(;
         "LV2Export" => joinpath(@__DIR__, "lv2_export_tests.jl"),
         "State" => joinpath(@__DIR__, "state_tests.jl"),
         "VST3" => joinpath(@__DIR__, "vst3tests.jl"),
+        "NativeStride" => joinpath(@__DIR__, "native_stride_tests.jl"),
     ),
     qa = (; env = joinpath(@__DIR__, "qa"), body = joinpath(@__DIR__, "qa", "qa.jl")),
 )

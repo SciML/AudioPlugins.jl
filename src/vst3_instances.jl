@@ -21,8 +21,9 @@ is idempotent; a closed handle never names a later instance. Calls into the
 host must be serialized: instances may coexist, but parallel calls from
 multiple threads are not supported. Latency is reported, not compensated.
 
-Requires a host library built from the accompanying C sources with the
-instance API; see [`vst3_lib_path`](@ref) for the development override.
+Requires `VST3Host_jll` 1.8.2+ (or a host library built from the accompanying C++
+sources with the instance ABI; see [`vst3_lib_path`](@ref) for the development
+override).
 """
 struct Vst3Instance
     handle::Float64

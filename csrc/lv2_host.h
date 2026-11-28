@@ -34,6 +34,12 @@
 #ifndef LV2_HOST_H
 #define LV2_HOST_H
 
+#if defined(_WIN32) && defined(LV2_HOST_BUILD)
+#define LV2_HOST_API __declspec(dllexport)
+#else
+#define LV2_HOST_API
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -62,12 +68,12 @@ extern "C" {
  * (the LV2_PATH environment variable, or the platform's standard
  * directories). Closes any open plugin. Returns the plugin count, or -1
  * on failure (see lv2_host_last_error). */
-long lv2_host_scan(const char *lv2_path);
+LV2_HOST_API long lv2_host_scan(const char *lv2_path);
 
 /* Fields of the i-th plugin from the last successful scan, or "" when i
  * is out of range. */
-const char *lv2_host_scan_uri(long i);
-const char *lv2_host_scan_name(long i);
+LV2_HOST_API const char *lv2_host_scan_uri(long i);
+LV2_HOST_API const char *lv2_host_scan_name(long i);
 
 /* Instantiate and activate the plugin `uri` found under `lv2_path` (same
  * meaning as in lv2_host_scan; pass "" for the first plugin found).
@@ -87,43 +93,43 @@ const char *lv2_host_scan_name(long i);
  * remaining channels (a mono plugin is centre-panned); a plugin with no
  * audio ports at all is silent, which is the shape of a MIDI tool.
  * Returns 0 on success, non-zero on failure (see lv2_host_last_error). */
-int lv2_host_open(const char *lv2_path, const char *uri,
+LV2_HOST_API int lv2_host_open(const char *lv2_path, const char *uri,
                   double sample_rate, double block_size, double channels);
 
 /* Deactivate, free the instance, free the world. Safe when nothing is open. */
-void lv2_host_close(void);
+LV2_HOST_API void lv2_host_close(void);
 
-const char *lv2_host_last_error(void);
-const char *lv2_host_plugin_name(void);   /* "" when nothing is open */
-const char *lv2_host_plugin_uri(void);
+LV2_HOST_API const char *lv2_host_last_error(void);
+LV2_HOST_API const char *lv2_host_plugin_name(void);   /* "" when nothing is open */
+LV2_HOST_API const char *lv2_host_plugin_uri(void);
 
 /* ------------------------------------------------------------------ *
  * Parameters: the control input ports. `id` is the port index.
  * ------------------------------------------------------------------ */
 
-long   lv2_host_n_params(void);
-double lv2_host_param_id(long i);        /* port index; -1 when i is out of range */
-double lv2_host_param_min(long i);       /* NaN when the manifest gives none */
-double lv2_host_param_max(long i);
-double lv2_host_param_default(long i);
-const char *lv2_host_param_name(long i);
-const char *lv2_host_param_symbol(long i);
+LV2_HOST_API long   lv2_host_n_params(void);
+LV2_HOST_API double lv2_host_param_id(long i);        /* port index; -1 when i is out of range */
+LV2_HOST_API double lv2_host_param_min(long i);       /* NaN when the manifest gives none */
+LV2_HOST_API double lv2_host_param_max(long i);
+LV2_HOST_API double lv2_host_param_default(long i);
+LV2_HOST_API const char *lv2_host_param_name(long i);
+LV2_HOST_API const char *lv2_host_param_symbol(long i);
 
 /* The value currently connected to a control input port, by port index.
  * NaN for an index that is not a control input. */
-double lv2_host_param_value(double port_index);
+LV2_HOST_API double lv2_host_param_value(double port_index);
 
 /* The value currently connected to a control port, by port index, input
  * or output: how a control OUTPUT port (other than the designated latency
  * port, which lv2_host_latency covers) is read. NaN for an index that is
  * not a control port. */
-double lv2_host_port_value(double port_index);
+LV2_HOST_API double lv2_host_port_value(double port_index);
 
 /* Latency the plugin reports on its lv2:latency port, in samples; 0 when
  * it has no such port. A plugin writes this port from run(), so the value
  * is authoritative after the first block (the test plugins also set it in
  * activate). NOT COMPENSATED -- see clap_host.h. */
-double lv2_host_latency(void);
+LV2_HOST_API double lv2_host_latency(void);
 
 /* ------------------------------------------------------------------ *
  * Atom ports. Each atom:AtomPort is connected to one atom:Sequence
@@ -132,30 +138,30 @@ double lv2_host_latency(void);
  * ------------------------------------------------------------------ */
 
 /* Number of atom ports the open plugin has (0 when none or nothing open). */
-double lv2_host_n_atom_ports(void);
+LV2_HOST_API double lv2_host_n_atom_ports(void);
 /* Port index of the i-th atom port; NaN when i is out of range. */
-double lv2_host_atom_port_index(double i);
+LV2_HOST_API double lv2_host_atom_port_index(double i);
 /* 1.0 when the i-th atom port is an input, 0.0 when an output. */
-double lv2_host_atom_port_is_input(double i);
+LV2_HOST_API double lv2_host_atom_port_is_input(double i);
 /* 1.0 when the i-th atom port declares atom:supports midi:MidiEvent --
  * the only ports lv2_in_midi will write. 0.0 otherwise, including a port
  * that declares no atom:supports at all: undeclared does not mean MIDI. */
-double lv2_host_atom_port_midi(double i);
+LV2_HOST_API double lv2_host_atom_port_midi(double i);
 /* Bytes of sequence buffer connected to the i-th atom port: the declared
  * rsz:minimumSize, or LV2_HOST_ATOM_BUF when undeclared. */
-double lv2_host_atom_port_size(double i);
+LV2_HOST_API double lv2_host_atom_port_size(double i);
 
 /* Main audio port census (sidechain and non-main ports are excluded),
  * for a driver that wants to know what it opened. */
-double lv2_host_n_audio_in(void);
-double lv2_host_n_audio_out(void);
+LV2_HOST_API double lv2_host_n_audio_in(void);
+LV2_HOST_API double lv2_host_n_audio_out(void);
 
-double lv2_host_sample_rate(void);
-double lv2_host_block_size(void);
-double lv2_host_channels(void);
-double lv2_host_is_open(void);
-long   lv2_host_n_process(void);
-void   lv2_host_reset_counters(void);
+LV2_HOST_API double lv2_host_sample_rate(void);
+LV2_HOST_API double lv2_host_block_size(void);
+LV2_HOST_API double lv2_host_channels(void);
+LV2_HOST_API double lv2_host_is_open(void);
+LV2_HOST_API long   lv2_host_n_process(void);
+LV2_HOST_API void   lv2_host_reset_counters(void);
 
 /* ------------------------------------------------------------------ *
  * The input block. The shape is clap_in_*'s, with one difference in the
@@ -169,9 +175,9 @@ void   lv2_host_reset_counters(void);
 /* Fill the input block and return its token. Both also re-head every atom
  * input sequence to empty and discard any MIDI events queued for the
  * previous block: a block's events are queued after the fill that arms it. */
-double lv2_in_fill(const double *samples, long n, long channels);
-double lv2_in_tone(double t, double waveform, double freq, double amp);
-double lv2_in_sample(double dep, double i, double ch);
+LV2_HOST_API double lv2_in_fill(const double *samples, long n, long channels);
+LV2_HOST_API double lv2_in_tone(double t, double waveform, double freq, double amp);
+LV2_HOST_API double lv2_in_sample(double dep, double i, double ch);
 
 /* Append one MIDI event to the input atom:Sequence of atom input port
  * `port`, at `frame` samples into the block `dep` names (0-based, so
@@ -190,7 +196,7 @@ double lv2_in_sample(double dep, double i, double ch);
  * out of order, a malformed or incomplete message, or the sequence
  * buffer full. A refused event also poisons the block: the next
  * lv2_process refuses rather than run without it. */
-double lv2_in_midi(double dep, double port, double frame,
+LV2_HOST_API double lv2_in_midi(double dep, double port, double frame,
                    double b0, double b1, double b2);
 
 #define LV2_WAVE_SILENCE 0
@@ -212,66 +218,66 @@ double lv2_in_midi(double dep, double port, double frame,
  * the same `dep` refuses. Returns NaN when nothing is open, when `dep`
  * does not name the armed input block, or when the block carries a
  * refused MIDI event. */
-double lv2_process(double dep,
+LV2_HOST_API double lv2_process(double dep,
                    double id0, double v0, double id1, double v1,
                    double id2, double v2, double id3, double v3);
 
-double lv2_out_sample(double dep, double i, double ch);
-double lv2_out_rms(double dep);
-double lv2_out_peak(double dep);
-double lv2_out_count(double dep);
-double lv2_out_valid(double dep);
+LV2_HOST_API double lv2_out_sample(double dep, double i, double ch);
+LV2_HOST_API double lv2_out_rms(double dep);
+LV2_HOST_API double lv2_out_peak(double dep);
+LV2_HOST_API double lv2_out_count(double dep);
+LV2_HOST_API double lv2_out_valid(double dep);
 
 /* Independent instances: serialize host calls. Handles are never reused;
  * source/output tokens belong to one instance and one current block.
  * Copy requires matching rate, block size and host channels. Queued parameters
  * apply at offset zero; the process call's explicit slots take precedence. */
-const char *lv2_host_plugin_name_for(double handle);
-const char *lv2_host_plugin_uri_for(double handle);
-long lv2_host_n_params_for(double handle);
-double lv2_host_param_id_for(double handle, long i);
-double lv2_host_param_min_for(double handle, long i);
-double lv2_host_param_max_for(double handle, long i);
-double lv2_host_param_default_for(double handle, long i);
-const char *lv2_host_param_name_for(double handle, long i);
-const char *lv2_host_param_symbol_for(double handle, long i);
-double lv2_host_param_value_for(double handle, double port_index);
-double lv2_host_port_value_for(double handle, double port_index);
-double lv2_host_n_atom_ports_for(double handle);
-double lv2_host_atom_port_index_for(double handle, double i);
-double lv2_host_atom_port_is_input_for(double handle, double i);
-double lv2_host_atom_port_midi_for(double handle, double i);
-double lv2_host_atom_port_size_for(double handle, double i);
-double lv2_host_latency_for(double handle);
-double lv2_host_n_audio_in_for(double handle);
-double lv2_host_n_audio_out_for(double handle);
-double lv2_host_sample_rate_for(double handle);
-double lv2_host_block_size_for(double handle);
-double lv2_host_channels_for(double handle);
-double lv2_host_is_open_for(double handle);
-long   lv2_host_n_process_for(double handle);
-void   lv2_host_reset_counters_for(double handle);
-double lv2_in_fill_for(double handle, const double *samples, long n, long channels);
-double lv2_in_tone_for(double handle, double t, double waveform, double freq, double amp);
-double lv2_in_sample_for(double handle, double dep, double i, double ch);
-double lv2_in_midi_for(double handle, double dep, double port, double frame,
+LV2_HOST_API const char *lv2_host_plugin_name_for(double handle);
+LV2_HOST_API const char *lv2_host_plugin_uri_for(double handle);
+LV2_HOST_API long lv2_host_n_params_for(double handle);
+LV2_HOST_API double lv2_host_param_id_for(double handle, long i);
+LV2_HOST_API double lv2_host_param_min_for(double handle, long i);
+LV2_HOST_API double lv2_host_param_max_for(double handle, long i);
+LV2_HOST_API double lv2_host_param_default_for(double handle, long i);
+LV2_HOST_API const char *lv2_host_param_name_for(double handle, long i);
+LV2_HOST_API const char *lv2_host_param_symbol_for(double handle, long i);
+LV2_HOST_API double lv2_host_param_value_for(double handle, double port_index);
+LV2_HOST_API double lv2_host_port_value_for(double handle, double port_index);
+LV2_HOST_API double lv2_host_n_atom_ports_for(double handle);
+LV2_HOST_API double lv2_host_atom_port_index_for(double handle, double i);
+LV2_HOST_API double lv2_host_atom_port_is_input_for(double handle, double i);
+LV2_HOST_API double lv2_host_atom_port_midi_for(double handle, double i);
+LV2_HOST_API double lv2_host_atom_port_size_for(double handle, double i);
+LV2_HOST_API double lv2_host_latency_for(double handle);
+LV2_HOST_API double lv2_host_n_audio_in_for(double handle);
+LV2_HOST_API double lv2_host_n_audio_out_for(double handle);
+LV2_HOST_API double lv2_host_sample_rate_for(double handle);
+LV2_HOST_API double lv2_host_block_size_for(double handle);
+LV2_HOST_API double lv2_host_channels_for(double handle);
+LV2_HOST_API double lv2_host_is_open_for(double handle);
+LV2_HOST_API long   lv2_host_n_process_for(double handle);
+LV2_HOST_API void   lv2_host_reset_counters_for(double handle);
+LV2_HOST_API double lv2_in_fill_for(double handle, const double *samples, long n, long channels);
+LV2_HOST_API double lv2_in_tone_for(double handle, double t, double waveform, double freq, double amp);
+LV2_HOST_API double lv2_in_sample_for(double handle, double dep, double i, double ch);
+LV2_HOST_API double lv2_in_midi_for(double handle, double dep, double port, double frame,
                    double b0, double b1, double b2);
-double lv2_process_for(double handle, double dep,
+LV2_HOST_API double lv2_process_for(double handle, double dep,
                    double id0, double v0, double id1, double v1,
                    double id2, double v2, double id3, double v3);
-double lv2_out_sample_for(double handle, double dep, double i, double ch);
-double lv2_out_rms_for(double handle, double dep);
-double lv2_out_peak_for(double handle, double dep);
-double lv2_out_count_for(double handle, double dep);
-double lv2_out_valid_for(double handle, double dep);
-long lv2_host_open_index_for(double handle);
-double lv2_host_open_instance(const char *path, const char *id, double rate, double block, double channels);
-void lv2_host_close_instance(double handle);
-double lv2_set_param(double dep, double id, double value);
-double lv2_set_param_for(double handle, double dep, double id, double value);
-double lv2_expect(double dep, double index);
-double lv2_expect_for(double handle, double dep, double index);
-double lv2_in_copy_for(double destination, double source, double dep);
+LV2_HOST_API double lv2_out_sample_for(double handle, double dep, double i, double ch);
+LV2_HOST_API double lv2_out_rms_for(double handle, double dep);
+LV2_HOST_API double lv2_out_peak_for(double handle, double dep);
+LV2_HOST_API double lv2_out_count_for(double handle, double dep);
+LV2_HOST_API double lv2_out_valid_for(double handle, double dep);
+LV2_HOST_API long lv2_host_open_index_for(double handle);
+LV2_HOST_API double lv2_host_open_instance(const char *path, const char *id, double rate, double block, double channels);
+LV2_HOST_API void lv2_host_close_instance(double handle);
+LV2_HOST_API double lv2_set_param(double dep, double id, double value);
+LV2_HOST_API double lv2_set_param_for(double handle, double dep, double id, double value);
+LV2_HOST_API double lv2_expect(double dep, double index);
+LV2_HOST_API double lv2_expect_for(double handle, double dep, double index);
+LV2_HOST_API double lv2_in_copy_for(double destination, double source, double dep);
 
 #ifdef __cplusplus
 }

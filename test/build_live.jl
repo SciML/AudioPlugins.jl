@@ -19,7 +19,7 @@ function build_live(dir)
     end
     hosting = joinpath(sdk, "public.sdk", "source", "vst", "hosting")
     platform = if Sys.iswindows()
-        ["-lavrt", "-lole32", "-luuid", "-luser32", "-lwinmm", "-lshlwapi", "-lshell32", "-Wl,--export-all-symbols", "-static-libstdc++", "-static-libgcc"]
+        ["-lole32", "-luuid", "-luser32", "-lwinmm", "-lshlwapi", "-lshell32", "-Wl,--export-all-symbols", "-static-libstdc++", "-static-libgcc"]
     elseif Sys.isapple()
         ["-framework", "CoreFoundation", "-framework", "CoreAudio", "-framework", "AudioToolbox", "-framework", "Cocoa"]
     else

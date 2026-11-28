@@ -8,7 +8,6 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <avrt.h>
 #include <objbase.h>
 typedef DWORD ap_thread_id;
 typedef HANDLE ap_thread;
@@ -47,16 +46,32 @@ static inline void *ap_module_open(const char *path) {
 }
 static inline void *ap_module_symbol(void *m, const char *name) { return (void *)(uintptr_t)GetProcAddress((HMODULE)m, name); }
 static inline void ap_module_close(void *m) { FreeLibrary((HMODULE)m); }
-typedef struct { HANDLE registration; } ap_priority;
+typedef HANDLE (WINAPI *ap_av_set_fn)(LPCWSTR, LPDWORD);
+typedef BOOL (WINAPI *ap_av_revert_fn)(HANDLE);
+typedef struct { HMODULE avrt_lib; HANDLE registration; ap_av_revert_fn revert; } ap_priority;
 static inline int ap_priority_enter(ap_priority *p, uint64_t period) {
     (void)period; DWORD index = 0;
-    p->registration = AvSetMmThreadCharacteristicsW(L"Pro Audio", &index);
-    return p->registration ? 0 : -1;
+    p->avrt_lib = LoadLibraryW(L"avrt.dll");
+    p->registration = NULL;
+    p->revert = NULL;
+    if (!p->avrt_lib) return -1;
+    ap_av_set_fn set_fn = (ap_av_set_fn)(uintptr_t)GetProcAddress(p->avrt_lib, "AvSetMmThreadCharacteristicsW");
+    ap_av_revert_fn revert_fn = (ap_av_revert_fn)(uintptr_t)GetProcAddress(p->avrt_lib, "AvRevertMmThreadCharacteristics");
+    if (!set_fn || !revert_fn) { FreeLibrary(p->avrt_lib); p->avrt_lib = NULL; return -1; }
+    p->registration = set_fn(L"Pro Audio", &index);
+    if (!p->registration) { FreeLibrary(p->avrt_lib); p->avrt_lib = NULL; return -1; }
+    p->revert = revert_fn;
+    return 0;
 }
 static inline int ap_priority_leave(ap_priority *p) {
-    if (!p->registration) return 0;
-    int result = AvRevertMmThreadCharacteristics(p->registration) ? 0 : -1;
-    p->registration = NULL; return result;
+    int result = 0;
+    if (p->registration) {
+        result = (p->revert && p->revert(p->registration)) ? 0 : -1;
+        p->registration = NULL;
+    }
+    p->revert = NULL;
+    if (p->avrt_lib) { FreeLibrary(p->avrt_lib); p->avrt_lib = NULL; }
+    return result;
 }
 static inline int ap_control_setup(int *owned) {
     HRESULT result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);

@@ -31,10 +31,10 @@ dropouts that look like a modelling error.
 
 Tracked as [issue #8](https://github.com/SciML/AudioPlugins.jl/issues/8).
 
-An opt-in [experimental native live host](live.md) now exists from source for
-Linux CLAP. It provides a separate processing path and a native device-clock
-interface; actual audio-device integration and the other formats/platforms
-remain pending. It does not change the synchronous contract described here.
+For live streams, use [`open_live`](@ref), which runs a dedicated native
+realtime processing thread and lock-free ring buffers for CLAP, LV2, and VST3
+across Linux, macOS, and Windows. The synchronous offline contract described
+above remains unchanged for offline rendering and solver integration.
 
 ## Reported latency is surfaced, not compensated, by default
 

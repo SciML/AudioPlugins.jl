@@ -38,6 +38,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 #include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -598,10 +599,10 @@ static double vst3_in_fill_ctx(State *st, const double *samples, long n, long ch
     if (!st->open) { set_err("no plugin is open"); return NAN; }
     if (!samples || n < 0) { set_err("vst3_in_fill: no samples"); return NAN; }
     if (n > st->block) n = st->block;
-    long ch = (channels < 1) ? 1 : (channels > st->chan ? st->chan : channels);
+    long ch = (channels < 1) ? 1 : channels;
     for (long i = 0; i < n; i++)
         for (long c = 0; c < st->chan; c++) {
-            long src = (c < ch) ? (i * ch + c) : (i * ch);   /* mono -> all */
+            std::size_t src = (std::size_t)i * (std::size_t)ch + (c < ch ? (std::size_t)c : 0);
             st->in[c][i] = (float)samples[src];
         }
     for (long i = n; i < st->block; i++)

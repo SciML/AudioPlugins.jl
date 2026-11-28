@@ -8,6 +8,11 @@ function await_output(s, out)
     end
     error("native processing failed to produce output: $(live_stats(s))")
 end
+@testset "registered JLL live ABI" begin
+    for format in (:clap, :lv2, :vst3)
+        @test live_available(; format)
+    end
+end
 @testset "live formats and devices" begin
     mktempdir() do dir
         lib, sdk = build_live(joinpath(dir, "build"))
@@ -16,7 +21,7 @@ end
         source = joinpath(@__DIR__, "plugins", "ap_test_live.c")
         run(`$cc $arch -std=c11 -O2 -fPIC -shared -o $plugin $source`)
         root = dirname(@__DIR__)
-        platform = Sys.iswindows() ? ["-lavrt", "-lole32", "-luuid", "-luser32", "-lwinmm"] :
+        platform = Sys.iswindows() ? ["-lole32", "-luuid", "-luser32", "-lwinmm"] :
             Sys.isapple() ? ["-framework", "CoreFoundation", "-framework", "CoreAudio", "-framework", "AudioToolbox"] : ["-ldl", "-lm"]
         probe = joinpath(dir, "probe_live" * (Sys.iswindows() ? ".exe" : ""))
         run(`$cc $arch -std=c11 -O1 -DAP_LIVE_TEST -DAP_LIVE_NO_ALLOC_WRAP

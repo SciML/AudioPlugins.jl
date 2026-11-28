@@ -2,6 +2,7 @@
  * clap_host.c: lilv allocates during scan and open, which is driver-side.
  */
 
+#define LV2_HOST_BUILD 1
 #include "lv2_host.h"
 /* Through the include path rather than by relative path, so that lilv.h
  * (which includes <lv2/core/lv2.h> itself) and this file resolve to the
@@ -862,17 +863,16 @@ static double lv2_in_fill_ctx(state_t *st, const double *samples, long n, long c
     if (!st->open) { set_err("no plugin is open"); return NAN; }
     if (!samples || n < 0) { set_err("lv2_in_fill: no samples"); return NAN; }
     if (n > st->block) n = st->block;
-    long ch = (channels < 1) ? 1 : (channels > st->chan ? st->chan : channels);
+    long ch = (channels < 1) ? 1 : channels;
     for (long i = 0; i < n; i++)
         for (long c = 0; c < st->chan; c++) {
-            long src = (c < ch) ? (i * ch + c) : (i * ch);   /* mono -> all */
+            size_t src = (size_t)i * (size_t)ch + (c < ch ? (size_t)c : 0);
             st->in[c][i] = (float)samples[src];
         }
     for (long i = n; i < st->block; i++)
         for (long c = 0; c < st->chan; c++) st->in[c][i] = 0.0f;
     rehead_atom_inputs_ctx(st);
     memset(st->queued, 0, sizeof st->queued);
-    st->in_armed = 1;
     st->in_n = n;
     st->in_armed = 1;
     return (st->in_token = next_token(st, st->in_token));
