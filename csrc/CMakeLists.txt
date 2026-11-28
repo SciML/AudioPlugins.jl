@@ -18,7 +18,7 @@ if(WIN32)
     # Julia may already have an older libstdc++ DLL loaded in its process.
     target_link_options(audioplugins_live PRIVATE -static-libstdc++ -static-libgcc)
   endif()
-  target_link_libraries(audioplugins_live PRIVATE avrt ole32 uuid user32 winmm shlwapi shell32)
+  target_link_libraries(audioplugins_live PRIVATE ole32 uuid user32 winmm shlwapi shell32)
 elseif(APPLE)
   target_link_libraries(audioplugins_live PRIVATE "-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
 else()
