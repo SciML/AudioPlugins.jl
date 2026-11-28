@@ -38,6 +38,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -522,10 +523,10 @@ double vst3_in_fill(const double *samples, long n, long channels) {
     if (!S.open) { set_err("no plugin is open"); return NAN; }
     if (!samples || n < 0) { set_err("vst3_in_fill: no samples"); return NAN; }
     if (n > S.block) n = S.block;
-    long ch = (channels < 1) ? 1 : (channels > S.chan ? S.chan : channels);
+    long ch = (channels < 1) ? 1 : channels;
     for (long i = 0; i < n; i++)
         for (long c = 0; c < S.chan; c++) {
-            long src = (c < ch) ? (i * ch + c) : (i * ch);   /* mono -> all */
+            std::size_t src = (std::size_t)i * (std::size_t)ch + (c < ch ? (std::size_t)c : 0);
             S.in[c][i] = (float)samples[src];
         }
     for (long i = n; i < S.block; i++)
