@@ -2,6 +2,7 @@
  * clap_host.c: lilv allocates during scan and open, which is driver-side.
  */
 
+#define LV2_HOST_BUILD 1
 #include "lv2_host.h"
 /* Through the include path rather than by relative path, so that lilv.h
  * (which includes <lv2/core/lv2.h> itself) and this file resolve to the
