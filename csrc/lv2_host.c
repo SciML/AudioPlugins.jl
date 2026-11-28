@@ -788,10 +788,10 @@ double lv2_in_fill(const double *samples, long n, long channels) {
     if (!S.open) { set_err("no plugin is open"); return NAN; }
     if (!samples || n < 0) { set_err("lv2_in_fill: no samples"); return NAN; }
     if (n > S.block) n = S.block;
-    long ch = (channels < 1) ? 1 : (channels > S.chan ? S.chan : channels);
+    long ch = (channels < 1) ? 1 : channels;
     for (long i = 0; i < n; i++)
         for (long c = 0; c < S.chan; c++) {
-            long src = (c < ch) ? (i * ch + c) : (i * ch);   /* mono -> all */
+            size_t src = (size_t)i * (size_t)ch + (c < ch ? (size_t)c : 0);
             S.in[c][i] = (float)samples[src];
         }
     for (long i = n; i < S.block; i++)
