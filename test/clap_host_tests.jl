@@ -125,7 +125,7 @@ else
                     tok = clap_fill!(ones(8))
                     fp = AP.clap_id_fingerprint("ap.onepole")
                     @test fp == ccall(
-                        (:clap_host_id_fingerprint, clap_lib_path()), Cdouble,
+                        (:clap_host_id_fingerprint, AP.CLAP_LIB), Cdouble,
                         (Cstring,), "ap.onepole"
                     )
                     @test AP.clp_expect_id(tok, 1, fp) == tok
