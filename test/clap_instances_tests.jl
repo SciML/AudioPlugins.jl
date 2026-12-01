@@ -32,6 +32,8 @@ if Sys.iswindows()
                     :clap_process,
                     :clap_host_open_instance,
                     :clap_process_for,
+                    :clap_host_plugin_id_for,
+                    :clap_expect_id_for,
                 )
                 @test Libdl.dlsym(host, symbol) != C_NULL
             end
@@ -47,6 +49,9 @@ end
     other = IC.ClapInstance(INSTANCE_BUNDLE; plugin_id = "ap.gain", block_size = 32, channels = 2)
     try
         @test IC.clap_plugin_name(gain) == "AudioPlugins Test Gain"
+        @test IC.clap_plugin_id(gain) == "ap.gain"
+        @test IC.clap_plugin_id(pole) == "ap.onepole"
+        @test IC.clap_plugin_bundle(gain) == INSTANCE_BUNDLE
         @test IC.clap_plugin_index(pole) == 1
         @test IC.clap_block_size(gain) == 32
         @test IC.clap_sample_rate(gain) == 48000
@@ -59,6 +64,20 @@ end
             input = IC.clap_fill!(gain, repeat([1.0, 2.0], 32); channels = 2)
             @test IC.clp_expect(gain, input, 0) == input
             @test isnan(IC.clp_expect(gain, input, 1))
+            # An index names a slot; the fingerprint names the plugin.
+            @test IC.clp_expect_id(
+                gain, input, 0, AudioPlugins.clap_id_fingerprint("ap.gain")
+            ) == input
+            @test isnan(
+                IC.clp_expect_id(
+                    gain, input, 0, AudioPlugins.clap_id_fingerprint("ap.onepole")
+                ),
+            )
+            @test isnan(
+                IC.clp_expect_id(
+                    gain, input, 1, AudioPlugins.clap_id_fingerprint("ap.gain")
+                ),
+            )
             @test IC.clp_in_sample(gain, input, 0, 1) == 2
             out = IC.clp_process(gain, input, 0, 0.5, -1, 0, -1, 0, -1, 0)
             @test IC.clp_out_peak(gain, out) == 1
@@ -121,5 +140,24 @@ end
         @test fresh.handle != saved[].handle
         @test isnan(IC.clp_process(saved[], 1, 0, 1, -1, 0, -1, 0, -1, 0))
         @test IC.clap_is_open(fresh)
+    end
+end
+
+@testset "id fingerprints: Julia and the shipped C agree" begin
+    # The generator computes clap_id_fingerprint in Julia; the host applies the
+    # same FNV-1a at check time, so the two implementations must agree exactly.
+    c_fingerprint(id) = ccall(
+        (:clap_host_id_fingerprint, IC.CLAP_LIB), Cdouble, (Cstring,), id
+    )
+    for id in (
+            "ap.gain", "ap.onepole", "ap.lookahead",
+            "org.airwindows.ADClip7", "", "x",
+        )
+        @test AudioPlugins.clap_id_fingerprint(id) === c_fingerprint(id)
+    end
+    # Every representable id lands on an integer a Float64 carries exactly.
+    for id in ("ap.gain", "org.airwindows.ADClip7")
+        fp = AudioPlugins.clap_id_fingerprint(id)
+        @test fp == floor(fp) && fp < 2.0^53
     end
 end

@@ -17,8 +17,8 @@ is idempotent; a closed handle never names a later instance. Calls into the
 host must be serialized: instances may coexist, but parallel calls from
 multiple threads are not supported. Latency is reported, not compensated.
 
-Requires `CLAPHost_jll` 1.3+ (`1.8.2` on Windows), which exports the instance
-ABI; see [`clap_lib_path`](@ref) for the development override.
+Requires `CLAPHost_jll` 1.8.2+, which exports the instance ABI. See
+[`clap_lib_path`](@ref) for the development override.
 """
 struct ClapInstance
     handle::Float64
@@ -92,6 +92,12 @@ end
 clap_plugin_name(instance::ClapInstance) =
     unsafe_string(ccall((:clap_host_plugin_name_for, CLAP_LIB), Cstring, (Cdouble,), instance))
 
+clap_plugin_id(instance::ClapInstance) =
+    unsafe_string(ccall((:clap_host_plugin_id_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+
+clap_plugin_bundle(instance::ClapInstance) =
+    unsafe_string(ccall((:clap_host_plugin_path_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+
 clap_plugin_index(instance::ClapInstance) =
     ccall((:clap_host_open_index_for, CLAP_LIB), Clong, (Cdouble,), instance)
 
@@ -157,6 +163,11 @@ clp_set(instance, dep, id, value) = ccall(
 clp_expect(instance, dep, index) = ccall(
     (:clap_expect_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     instance, dep, index
+)
+
+clp_expect_id(instance, dep, index, id_fingerprint) = ccall(
+    (:clap_expect_id_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
+    instance, dep, index, id_fingerprint
 )
 
 clp_out_rms(instance, dep) = ccall(

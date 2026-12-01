@@ -271,8 +271,25 @@ int main(int argc, char **argv) {
         ck(isnan(clap_expect(NAN, 1)), "  NaN in, NaN out");
         ck(isnan(clap_process(clap_expect(tok, 0), 0, 0.25, -1, 0, -1, 0, -1, 0)),
            "  the refusal reaches the output");
+
+        /* --- clap_expect_id: the same slot in another bundle is refused ---
+         * An index names a position; the fingerprint names the plugin. */
+        ck(strcmp(clap_host_plugin_id(), "ap.onepole") == 0, "  the open plugin's own id");
+        ck(strcmp(clap_host_plugin_path(), BUNDLE) == 0, "  and the bundle it came from");
+        ck(clap_host_id_fingerprint("ap.onepole") !=
+           clap_host_id_fingerprint("ap.gain"), "  distinct ids fingerprint distinctly");
+        ck(clap_expect_id(tok, 1, clap_host_id_fingerprint("ap.onepole")) == tok,
+           "  clap_expect_id passes the right plugin at the right slot");
+        ck(isnan(clap_expect_id(tok, 1, clap_host_id_fingerprint("ap.gain"))),
+           "  and refuses a different plugin at that same slot");
+        ck(isnan(clap_expect_id(tok, 0, clap_host_id_fingerprint("ap.onepole"))),
+           "  and the right plugin at the wrong slot");
+        ck(isnan(clap_expect_id(NAN, 1, clap_host_id_fingerprint("ap.onepole"))),
+           "  NaN in, NaN out");
         clap_host_close();
         ck(clap_host_open_index() == -1, "  and nothing is open afterwards");
+        ck(clap_host_plugin_id()[0] == '\0' && clap_host_plugin_path()[0] == '\0',
+           "  no plugin means no identity");
     }
 
     /* --- the declared audio layout is what process() gets -------------

@@ -124,7 +124,7 @@ end
             if format == :clap
                 path, id = clap_test_bundle(), "ap.gain"
             end
-            open_live(path; format, plugin_id = id, channels, block_size = 32, library = lib) do s
+            open_live(path; format, plugin_id = id, channels, block_size = 32) do s
                 @test try_write!(s, ones(Float32, 32channels); events = [LiveEvent(; value)])
                 start!(s)
                 close_offline = format == :clap ? clap_close! : format == :lv2 ? lv2_close! : vst3_close!

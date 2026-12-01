@@ -84,8 +84,7 @@ end
 
 Whether `library` supplies live ABI version 1 for `format`. The default is the
 registered host JLL for `format` (`CLAPHost_jll`, `LV2Host_jll`, or
-`VST3Host_jll`, version 1.3+), which exports the live ABI; pass another
-`library` to check a different build.
+`VST3Host_jll`). Pass another `library` to check a different build.
 """
 function live_available(; format::Symbol = :clap, library::AbstractString = _live_library(format))
     format in (:clap, :lv2, :vst3) || return false
@@ -166,12 +165,11 @@ buffer. Its transport queues grow independently of `queue_blocks`, up to 1024
 blocks; unsupported buffer sizes fail to open. Missing or late output is silence
 and counted separately in [`device_stats`](@ref).
 
-`library` defaults to the registered host JLL for `format` (version 1.3+), which
-exports the live ABI; pass another live-capable library to override. Calls must
-stay on Julia thread 1. The do-block always stops and
-closes; otherwise use `stop!` and `close` in `finally`. Service [`poll!`](@ref)
-regularly for plugin main-thread callbacks. No finite queue or priority setting
-guarantees deadlines for arbitrary plugin code. Use plugins whose processing
+`library` defaults to the registered host JLL for `format`. Pass another
+live-capable library to override. Calls must stay on Julia thread 1. The do-block
+always stops and closes. For the other form, use `stop!` and `close` in `finally`.
+Service [`poll!`](@ref) regularly for plugin main-thread callbacks. No finite
+queue or priority setting guarantees deadlines for arbitrary plugin code. Use plugins whose processing
 is realtime-safe; Julia-authored plugins with a Julia runtime are unsuitable.
 """
 function open_live(
@@ -190,7 +188,7 @@ function open_live(
     level === nothing && throw(ArgumentError("priority must be :normal, :best_effort, or :strict"))
     config = _LiveConfig(sample_rate, block_size, channels, queue_blocks, driver == :device ? 2 : 0, level - 1)
     bundle, id = format == :clap ? _resolve_plugin(path, plugin_id) : (String(path), String(plugin_id))
-    live_available(; library, format) || error("Live ABI v1 for $format unavailable in $library; the registered host JLL provides it from version 1.3, or pass a live-capable library")
+    live_available(; library, format) || error("Live ABI v1 for $format unavailable in $library; pass a live-capable library")
     lib = dlopen(library, RTLD_NOW | RTLD_LOCAL)
     handle = Ref{Ptr{Cvoid}}(C_NULL)
     try

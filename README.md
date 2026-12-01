@@ -124,10 +124,10 @@ without changing the existing symbols. Handles are never reused, and stale
 or foreign block tokens are refused. Tokens are opaque: do not do arithmetic
 on them. Opening still happens driver-side, where bundle paths are strings.
 
-`CLAPHost_jll` (from 1.3; `1.8.2` on Windows) exports the instance ABI; the
-local-build preference described above overrides it when developing
-`csrc/clap_host.c` itself. The `CLAPInstances` test group also compiles the
-shipped sources directly so CI exercises the same ABI the JLL provides.
+`CLAPHost_jll` 1.8.2+ exports the instance ABI. The local-build preference
+described above overrides it when developing `csrc/clap_host.c` itself.
+The `CLAPInstances` test group compiles the shipped sources directly so CI
+exercises the same ABI the JLL provides.
 
 ## Native live hosting
 

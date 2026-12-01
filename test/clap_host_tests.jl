@@ -82,23 +82,54 @@ else
         @testset "prebuilt instance ABI" begin
             host = Libdl.dlopen(clap_lib_path())
             try
-                @test (Libdl.dlsym_e(host, :clap_host_open_instance) != C_NULL) ==
-                    (pkgversion(AP.CLAPHost_jll) >= v"1.3")
+                @test Libdl.dlsym_e(host, :clap_host_open_instance) != C_NULL
             finally
                 Libdl.dlclose(host)
             end
-            # The 1.2 compatibility floor provides singleton hosting; 1.3 adds instances.
-            if pkgversion(AP.CLAPHost_jll) >= v"1.3"
-                saved = Ref{ClapInstance}()
-                ClapInstance(BUNDLE; plugin_id = "ap.gain", block_size = 32, channels = 1) do gain
-                    saved[] = gain
-                    @test clap_is_open(gain)
-                    input = repeat([0.5, -1.0], 16)
-                    token = clap_fill!(gain, input)
-                    result = AP.clp_process(gain, token, 0, 0.25, -1, 0, -1, 0, -1, 0)
-                    @test clap_out(gain, result) == repeat([0.125, -0.25], 16)
+            saved = Ref{ClapInstance}()
+            ClapInstance(BUNDLE; plugin_id = "ap.gain", block_size = 32, channels = 1) do gain
+                saved[] = gain
+                @test clap_is_open(gain)
+                input = repeat([0.5, -1.0], 16)
+                token = clap_fill!(gain, input)
+                result = AP.clp_process(gain, token, 0, 0.25, -1, 0, -1, 0, -1, 0)
+                @test clap_out(gain, result) == repeat([0.125, -0.25], 16)
+            end
+            @test !clap_is_open(saved[])
+        end
+
+        @testset "prebuilt identity ABI" begin
+            host = Libdl.dlopen(clap_lib_path())
+            try
+                for symbol in (
+                        :clap_host_plugin_id, :clap_host_plugin_path,
+                        :clap_host_id_fingerprint,
+                        :clap_expect_id, :clap_expect_id_for,
+                    )
+                    @test (Libdl.dlsym_e(host, symbol) != C_NULL) ==
+                        (pkgversion(AP.CLAPHost_jll) >= v"1.9")
                 end
-                @test !clap_is_open(saved[])
+            finally
+                Libdl.dlclose(host)
+            end
+            # 1.9 adds the identity ABI; earlier JLLs keep singleton hosting.
+            if pkgversion(AP.CLAPHost_jll) >= v"1.9"
+                clap_open!(BUNDLE; plugin_id = "ap.onepole", block_size = 32, channels = 1)
+                try
+                    @test clap_plugin_id() == "ap.onepole"
+                    @test clap_plugin_bundle() == BUNDLE
+                    tok = clap_fill!(ones(8))
+                    fp = AP.clap_id_fingerprint("ap.onepole")
+                    @test fp == ccall(
+                        (:clap_host_id_fingerprint, AP.CLAP_LIB), Cdouble,
+                        (Cstring,), "ap.onepole"
+                    )
+                    @test AP.clp_expect_id(tok, 1, fp) == tok
+                    @test isnan(AP.clp_expect_id(tok, 1, AP.clap_id_fingerprint("ap.gain")))
+                    @test isnan(AP.clp_expect_id(tok, 0, fp))
+                finally
+                    clap_close!()
+                end
             end
         end
 
