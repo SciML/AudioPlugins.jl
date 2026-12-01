@@ -104,6 +104,7 @@ else
 
         @testset "prebuilt identity ABI" begin
             host = Libdl.dlopen(clap_lib_path())
+            has_instance_abi = false
             try
                 for symbol in (
                         :clap_host_plugin_id, :clap_host_plugin_path,
@@ -113,6 +114,10 @@ else
                     @test (Libdl.dlsym_e(host, symbol) != C_NULL) ==
                         (pkgversion(AP.CLAPHost_jll) >= v"1.9")
                 end
+                # Instance hosting is the 1.3 ABI -- also absent on the very
+                # oldest builds a compat floor can leave in place.
+                has_instance_abi =
+                    Libdl.dlsym_e(host, :clap_host_open_instance) != C_NULL
             finally
                 Libdl.dlclose(host)
             end
@@ -161,36 +166,52 @@ else
             else
                 # A host library without the identity ABI fails closed: the
                 # functions error with a message naming what is missing, not
-                # the loader's `undefined symbol`. Instance hosting itself is
-                # older ABI, so an instance can be open while its identity
-                # accessors are gated off.
-                instance = ClapInstance(
-                    BUNDLE; plugin_id = "ap.gain",
-                    block_size = 32, channels = 1
-                )
-                try
-                    for call in (
-                            () -> clap_plugin_id(),
-                            () -> clap_plugin_bundle(),
-                            () -> AP.clp_expect_id(1.0, 0, AP.clap_id_fingerprint("ap.gain")),
-                            () -> clap_plugin_id(instance),
-                            () -> clap_plugin_bundle(instance),
-                            () -> AP.clp_expect_id(
-                                instance, 1.0, 0, AP.clap_id_fingerprint("ap.gain")
-                            ),
-                        )
-                        e = try
-                            call()
-                            nothing
-                        catch err
-                            err
-                        end
-                        @test e isa ErrorException
-                        e !== nothing &&
-                            @test occursin("plugin-identity ABI", sprint(showerror, e))
+                # the loader's `undefined symbol`.
+                for call in (
+                        () -> clap_plugin_id(),
+                        () -> clap_plugin_bundle(),
+                        () -> AP.clp_expect_id(1.0, 0, AP.clap_id_fingerprint("ap.gain")),
+                    )
+                    e = try
+                        call()
+                        nothing
+                    catch err
+                        err
                     end
-                finally
-                    clap_close!(instance)
+                    @test e isa ErrorException
+                    e !== nothing &&
+                        @test occursin("plugin-identity ABI", sprint(showerror, e))
+                end
+                # Instance hosting itself is the 1.3 ABI, so a host can keep
+                # an instance open while its identity accessors are gated off.
+                if has_instance_abi
+                    instance = ClapInstance(
+                        BUNDLE; plugin_id = "ap.gain",
+                        block_size = 32, channels = 1
+                    )
+                    try
+                        for call in (
+                                () -> clap_plugin_id(instance),
+                                () -> clap_plugin_bundle(instance),
+                                () -> AP.clp_expect_id(
+                                    instance, 1.0, 0,
+                                    AP.clap_id_fingerprint("ap.gain")
+                                ),
+                            )
+                            e = try
+                                call()
+                                nothing
+                            catch err
+                                err
+                            end
+                            @test e isa ErrorException
+                            e !== nothing && @test occursin(
+                                "plugin-identity ABI", sprint(showerror, e)
+                            )
+                        end
+                    finally
+                        clap_close!(instance)
+                    end
                 end
             end
         end
