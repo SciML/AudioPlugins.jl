@@ -93,6 +93,7 @@ typedef struct state {
     long    cap_desc;
     desc_t *desc;
     char    plugin_name[256];
+    char    plugin_path[2048];  /* bundle the open plugin came from */
 
     /* Parameter cache, read once at open. */
     long   n_params;
@@ -641,6 +642,7 @@ static int clap_host_open_ctx(state_t *s, const char *path, const char *plugin_i
     s->plugin = p;
     snprintf(s->plugin_name, sizeof s->plugin_name, "%s",
              (p->desc && p->desc->name) ? p->desc->name : want);
+    snprintf(s->plugin_path, sizeof s->plugin_path, "%s", path);
 
     /* The audio-port scan is only legal while the plugin is deactivated,
      * so it happens here: before activate, and before anything is asked
@@ -717,10 +719,31 @@ static void clap_host_close_ctx(state_t *s) {
     s->steady = 0;
     s->ev_n = 0;
     s->plugin_name[0] = '\0';
+    s->plugin_path[0] = '\0';
     unload(s);
 }
 
 static const char *clap_host_plugin_name_ctx(state_t *s) { return s->plugin_name; }
+
+/* The open plugin's own id out of the descriptor cache, so a driver can
+ * check it opened what it meant to -- "" when nothing is open. */
+static const char *clap_host_plugin_id_ctx(state_t *s) {
+    return s->open ? s->desc[s->open_index].id : "";
+}
+static const char *clap_host_plugin_path_ctx(state_t *s) { return s->plugin_path; }
+
+/* 64-bit FNV-1a over the id's bytes, folded to the top 53 bits: every
+ * representable id maps to an integer a double carries exactly, so the
+ * fingerprint can sit inside a synchronous scalar signal. */
+static double clap_id_fingerprint(const char *id) {
+    if (!id) return NAN;
+    uint64_t h = UINT64_C(14695981039346656037);
+    for (const unsigned char *p = (const unsigned char *)id; *p; p++) {
+        h ^= *p;
+        h *= UINT64_C(1099511628211);
+    }
+    return (double)(h >> 11);
+}
 
 /* ---------------------------------------------------------------- *
  * 7. Parameter and configuration reporting
@@ -886,6 +909,23 @@ static double clap_expect_ctx(state_t *s, double dep, double index) {
     return dep;
 }
 
+static double clap_expect_id_ctx(state_t *s, double dep, double index, double id_fingerprint) {
+    if (isnan(dep)) return NAN;
+    if (!s->open) { set_err("no plugin is open"); return NAN; }
+    long want = (long)(index + 0.5);
+    if (want != s->open_index) {
+        set_err("expected plugin %ld of the bundle, but '%s' (%ld) is open",
+                want, s->plugin_name, s->open_index);
+        return NAN;
+    }
+    if (clap_id_fingerprint(s->desc[s->open_index].id) != id_fingerprint) {
+        set_err("expected a different plugin than '%s' (%s), which is open",
+                s->plugin_name, s->desc[s->open_index].id);
+        return NAN;
+    }
+    return dep;
+}
+
 static long clap_host_open_index_ctx(state_t *s) { return s->open ? s->open_index : -1; }
 
 static double clap_process_ctx(state_t *s, double dep,
@@ -1008,6 +1048,20 @@ const char *clap_host_plugin_name_for(double handle) {
     state_t *s = instance(handle);
     if (!s) return "";
     return clap_host_plugin_name_ctx(s);
+}
+const char *clap_host_plugin_id(void) { return clap_host_plugin_id_ctx(&DEFAULT_STATE); }
+
+const char *clap_host_plugin_id_for(double handle) {
+    state_t *s = instance(handle);
+    if (!s) return "";
+    return clap_host_plugin_id_ctx(s);
+}
+const char *clap_host_plugin_path(void) { return clap_host_plugin_path_ctx(&DEFAULT_STATE); }
+
+const char *clap_host_plugin_path_for(double handle) {
+    state_t *s = instance(handle);
+    if (!s) return "";
+    return clap_host_plugin_path_ctx(s);
 }
 long clap_host_open_index(void) { return clap_host_open_index_ctx(&DEFAULT_STATE); }
 
@@ -1177,6 +1231,16 @@ double clap_expect_for(double handle, double dep, double index) {
     state_t *s = instance(handle);
     if (!s) return NAN;
     return clap_expect_ctx(s, dep, index);
+}
+double clap_host_id_fingerprint(const char *id) { return clap_id_fingerprint(id); }
+double clap_expect_id(double dep, double index, double id_fingerprint) {
+    return clap_expect_id_ctx(&DEFAULT_STATE, dep, index, id_fingerprint);
+}
+
+double clap_expect_id_for(double handle, double dep, double index, double id_fingerprint) {
+    state_t *s = instance(handle);
+    if (!s) return NAN;
+    return clap_expect_id_ctx(s, dep, index, id_fingerprint);
 }
 double clap_out_sample(double dep, double i, double ch) { return clap_out_sample_ctx(&DEFAULT_STATE, dep, i, ch); }
 

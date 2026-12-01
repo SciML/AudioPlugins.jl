@@ -161,6 +161,22 @@ tok = AP.clp_expect(clap_fill!(x), 137)   # 137 = plugins(Coll_jll)[k].index
 [`clap_plugin_index`](@ref) is the driver-side counterpart, for asserting the same thing
 from outside the model.
 
+An index names a slot, though, not a plugin: descriptor index 137 of one bundle is a
+different plugin than descriptor index 137 of another. Where the check must survive a
+bundle that is not the one the model was built against — a generated per-plugin
+component is the case — `AudioPlugins.clp_expect_id` also compares the open plugin's
+id. The expected id crosses the scalar-double ABI as its
+[`AudioPlugins.clap_id_fingerprint`](@ref), which a generator emits beside the index:
+
+```julia
+fp  = AP.clap_id_fingerprint("org.example.Reverb")  # at build time
+tok = AP.clp_expect_id(clap_fill!(x), 137, fp)      # at run time
+```
+
+The driver-side counterparts are [`clap_plugin_id`](@ref) — the open plugin's own id —
+and [`clap_plugin_bundle`](@ref) — the module it was loaded from; together they are the
+open plugin's full identity.
+
 ## Reading the output
 
 [`clap_out`](@ref) is the vector-at-a-time reader. The scalar readers exist for the same
