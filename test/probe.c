@@ -21,6 +21,8 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int fails;
 static void ck(int ok, const char *what) {
@@ -291,6 +293,47 @@ int main(int argc, char **argv) {
         ck(clap_host_plugin_id()[0] == '\0' && clap_host_plugin_path()[0] == '\0',
            "  no plugin means no identity");
     }
+
+    /* --- a bundle path longer than any fixed-size buffer -------------
+     * clap_host_plugin_path() answers the whole path the bundle was opened
+     * from: a truncated prefix names a bundle that does not exist. POSIX
+     * only: a path this long cannot exist inside Windows' MAX_PATH. */
+#ifndef _WIN32
+    {
+        char dir[2400];
+        int dn = snprintf(dir, sizeof dir, "/tmp/ap_probe_deep_%ld", (long)getpid());
+        mkdir(dir, 0755);
+        for (int i = 0; i < 10 && dn > 0 && dn < (int)sizeof dir - 240; i++) {
+            char seg[240];
+            memset(seg, 'a' + i, 230);
+            seg[230] = '\0';
+            dn += snprintf(dir + dn, sizeof dir - (size_t)dn, "/%s", seg);
+            mkdir(dir, 0755);
+        }
+        char deep[2600];
+        snprintf(deep, sizeof deep, "%s/ap_test.clap", dir);
+        int copied = 0;
+        FILE *in = fopen(BUNDLE, "rb");
+        FILE *outf = in ? fopen(deep, "wb") : NULL;
+        if (in && outf) {
+            char cpb[8192];
+            size_t got;
+            copied = 1;
+            while ((got = fread(cpb, 1, sizeof cpb, in)) > 0)
+                copied = copied && fwrite(cpb, 1, got, outf) == got;
+        }
+        if (in) fclose(in);
+        if (outf && fclose(outf) != 0) copied = 0;
+        chmod(deep, 0755);
+        ck(strlen(deep) > 2048, "  the test path is longer than 2048 bytes");
+        ck(copied, "  the bundle copied to it");
+        ck(clap_host_open(deep, "ap.gain", 48000, 8, 1) == 0,
+           "  open the bundle at that path");
+        ck(strcmp(clap_host_plugin_path(), deep) == 0,
+           "  plugin path is the whole path, not a prefix");
+        clap_host_close();
+    }
+#endif
 
     /* --- the declared audio layout is what process() gets -------------
      * The fixtures in ap_test_sidechain.c declare layouts that are not one

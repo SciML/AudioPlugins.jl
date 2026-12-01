@@ -5,7 +5,7 @@ using Libdl
 using AudioPlugins
 
 module SourceClapInstances
-    using AudioPlugins: AudioPlugins, _resolve_plugin
+    using AudioPlugins: AudioPlugins, _resolve_plugin, _require_identity_abi
     using Libdl: dlext
     const HOST_DIR = mktempdir()
     const CLAP_LIB = joinpath(HOST_DIR, "libclap_host.$dlext")
@@ -126,6 +126,29 @@ end
         IC.clap_close!(gain)
         IC.clap_close!(pole)
         IC.clap_close!(other)
+    end
+end
+
+@testset "a >2048-byte bundle path reports whole" begin
+    # The accessor returns the whole path it opened from: a truncated prefix
+    # names a bundle that does not exist. Where the filesystem cannot hold a
+    # path this long (macOS tops out at 1024) the setup cannot run; the C
+    # probe covers it on every Linux CI leg.
+    longdir = joinpath(mktempdir(), fill("d"^230, 10)...)
+    creatable = try
+        mkpath(longdir)
+        true
+    catch
+        false
+    end
+    if creatable
+        deep = joinpath(longdir, "ap_test.clap")
+        cp(INSTANCE_BUNDLE, deep)
+        @test ncodeunits(deep) > 2048
+        IC.ClapInstance(deep; plugin_id = "ap.gain", block_size = 32, channels = 1) do inst
+            @test IC.clap_plugin_bundle(inst) == deep
+            @test IC.clap_plugin_id(inst) == "ap.gain"
+        end
     end
 end
 

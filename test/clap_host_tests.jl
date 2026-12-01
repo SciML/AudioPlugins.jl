@@ -134,6 +134,64 @@ else
                 finally
                     clap_close!()
                 end
+
+                # The accessor returns the whole path it opened from: a
+                # truncated prefix names a bundle that does not exist. Where
+                # the filesystem cannot hold a path this long the setup
+                # cannot run; the C probe covers it on every Linux CI leg.
+                longdir = joinpath(mktempdir(), fill("d"^230, 10)...)
+                creatable = try
+                    mkpath(longdir)
+                    true
+                catch
+                    false
+                end
+                if creatable
+                    deep = joinpath(longdir, "ap_test.clap")
+                    cp(BUNDLE, deep)
+                    @test ncodeunits(deep) > 2048
+                    clap_open!(deep; plugin_id = "ap.gain", block_size = 32, channels = 1)
+                    try
+                        @test clap_plugin_bundle() == deep
+                        @test clap_plugin_id() == "ap.gain"
+                    finally
+                        clap_close!()
+                    end
+                end
+            else
+                # A host library without the identity ABI fails closed: the
+                # functions error with a message naming what is missing, not
+                # the loader's `undefined symbol`. Instance hosting itself is
+                # older ABI, so an instance can be open while its identity
+                # accessors are gated off.
+                instance = ClapInstance(
+                    BUNDLE; plugin_id = "ap.gain",
+                    block_size = 32, channels = 1
+                )
+                try
+                    for call in (
+                            () -> clap_plugin_id(),
+                            () -> clap_plugin_bundle(),
+                            () -> AP.clp_expect_id(1.0, 0, AP.clap_id_fingerprint("ap.gain")),
+                            () -> clap_plugin_id(instance),
+                            () -> clap_plugin_bundle(instance),
+                            () -> AP.clp_expect_id(
+                                instance, 1.0, 0, AP.clap_id_fingerprint("ap.gain")
+                            ),
+                        )
+                        e = try
+                            call()
+                            nothing
+                        catch err
+                            err
+                        end
+                        @test e isa ErrorException
+                        e !== nothing &&
+                            @test occursin("plugin-identity ABI", sprint(showerror, e))
+                    end
+                finally
+                    clap_close!(instance)
+                end
             end
         end
 
