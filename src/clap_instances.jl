@@ -92,6 +92,12 @@ end
 clap_plugin_name(instance::ClapInstance) =
     unsafe_string(ccall((:clap_host_plugin_name_for, CLAP_LIB), Cstring, (Cdouble,), instance))
 
+clap_plugin_id(instance::ClapInstance) =
+    unsafe_string(ccall((:clap_host_plugin_id_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+
+clap_plugin_bundle(instance::ClapInstance) =
+    unsafe_string(ccall((:clap_host_plugin_path_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+
 clap_plugin_index(instance::ClapInstance) =
     ccall((:clap_host_open_index_for, CLAP_LIB), Clong, (Cdouble,), instance)
 
@@ -157,6 +163,11 @@ clp_set(instance, dep, id, value) = ccall(
 clp_expect(instance, dep, index) = ccall(
     (:clap_expect_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     instance, dep, index
+)
+
+clp_expect_id(instance, dep, index, id_fingerprint) = ccall(
+    (:clap_expect_id_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
+    instance, dep, index, id_fingerprint
 )
 
 clp_out_rms(instance, dep) = ccall(

@@ -35,6 +35,8 @@ clap_close!
 clap_is_open
 clap_plugin_name
 clap_plugin_index
+clap_plugin_id
+clap_plugin_bundle
 clap_last_error
 ```
 
@@ -115,6 +117,8 @@ AudioPlugins.clp_copy
 AudioPlugins.clp_process
 AudioPlugins.clp_set
 AudioPlugins.clp_expect
+AudioPlugins.clp_expect_id
+AudioPlugins.clap_id_fingerprint
 AudioPlugins.clp_in_sample
 AudioPlugins.clp_out_sample
 AudioPlugins.clp_out_rms

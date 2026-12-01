@@ -34,7 +34,7 @@ export build_clap_host!, clap_host_available, clap_lib_path, clap_src_path, clap
     clap_params, clap_param_count, clap_latency, clap_compensating, clap_flush!,
     clap_block_size, clap_sample_rate, clap_n_process, clap_reset_counters!,
     clap_n_audio_in, clap_n_audio_out,
-    clap_plugin_index,
+    clap_plugin_index, clap_plugin_id, clap_plugin_bundle,
     clap_fill!, clap_out, clap_test_bundle,
     CLAP_WAVE_SILENCE, CLAP_WAVE_SINE, CLAP_WAVE_SQUARE,
     CLAP_WAVE_RAMP, CLAP_WAVE_IMPULSE
@@ -398,6 +398,54 @@ field [`plugins`](@ref) reports — or `-1` when nothing is open. It is what
 assert node-side and driver-side agree on which plugin is meant.
 """
 clap_plugin_index() = Int(ccall((:clap_host_open_index, CLAP_LIB), Clong, ()))
+
+"""
+    clap_plugin_id() -> String
+
+CLAP plugin id of the open plugin — the `id` field [`plugins`](@ref) reports —
+or an empty string when nothing is open. Where [`clap_plugin_index`](@ref)
+says *where in its bundle* the open plugin sits, this says which plugin it
+is: two bundles can carry a different plugin at the same index.
+
+Requires a host library built from C sources with the identity ABI (the JLL
+at version 1.9); see [`clap_lib_path`](@ref) for the development override.
+"""
+clap_plugin_id() = unsafe_string(ccall((:clap_host_plugin_id, CLAP_LIB), Cstring, ()))
+
+"""
+    clap_plugin_bundle() -> String
+
+Path of the bundle the open plugin was loaded from, or an empty string when
+nothing is open. Bundle plus [`clap_plugin_id`](@ref) is the open plugin's
+full identity.
+
+Requires a host library built from C sources with the identity ABI (the JLL
+at version 1.9); see [`clap_lib_path`](@ref) for the development override.
+"""
+clap_plugin_bundle() = unsafe_string(ccall((:clap_host_plugin_path, CLAP_LIB), Cstring, ()))
+
+"""
+    AudioPlugins.clap_id_fingerprint(id::AbstractString) -> Float64
+
+Map a plugin id onto a `Float64`: 64-bit FNV-1a over the id's bytes, folded to
+the top 53 bits so every id gets an integer a `Float64` — and therefore a
+scalar-double node signal — carries exactly. Deterministic across platforms,
+which is what lets a generated program embed the value at build time and the
+host check it at run time. A name, not a secret: the point is that distinct
+ids do not collide, not that anything is hidden.
+
+This is the fingerprint [`clp_expect_id`](@ref AudioPlugins.clp_expect_id)
+compares against; a generator emits `clap_id_fingerprint(expected_id)` beside
+the expected index. It is computed in Julia — the same FNV-1a the shipped C
+host applies at check time — so emitting it needs no host library at all.
+"""
+function clap_id_fingerprint(id::AbstractString)
+    h = UInt64(0xcbf29ce484222325)
+    for b in codeunits(id)
+        h = (h ⊻ UInt64(b)) * UInt64(0x00000100000001b3)
+    end
+    return Float64(h >> 11)
+end
 
 """
     clap_is_open() -> Bool
@@ -813,6 +861,25 @@ it composes with the rest of the refusal path.
 """
 clp_expect(dep, index) =
     ccall((:clap_expect, CLAP_LIB), Cdouble, (Cdouble, Cdouble), dep, index)
+
+"""
+    AudioPlugins.clp_expect_id(dep, index, id_fingerprint) -> token
+
+[`clp_expect`](@ref AudioPlugins.clp_expect), and who the plugin is on top of
+where it sits: also refuses when the open plugin's id does not fingerprint to
+`id_fingerprint` — [`clap_id_fingerprint`](@ref AudioPlugins.clap_id_fingerprint)
+applied to the expected id. An index names a slot in a bundle, and the same
+slot in a different bundle holds a different plugin; this is the check that
+distinguishes them.
+
+Requires a host library built from C sources with the identity ABI (the JLL
+at version 1.9); see [`clap_lib_path`](@ref) for the development override.
+"""
+clp_expect_id(dep, index, id_fingerprint) =
+    ccall(
+    (:clap_expect_id, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
+    dep, index, id_fingerprint
+)
 
 """
     AudioPlugins.clp_out_rms(dep) -> Float64

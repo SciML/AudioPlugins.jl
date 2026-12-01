@@ -154,6 +154,24 @@ CLAP_HOST_API const char *clap_host_plugin_name(void);
  * process through another. */
 CLAP_HOST_API long clap_host_open_index(void);
 
+/* The open plugin's own identity: its CLAP plugin id, and the path of the
+ * bundle it was opened from -- "" for either when nothing is open. An index
+ * says where in a bundle a plugin sits; these say *which* plugin it is and
+ * which module supplied it, so a caller can tell descriptor index N of one
+ * bundle from descriptor index N of another. Driver-side only -- strings do
+ * not cross a synchronous interface. */
+CLAP_HOST_API const char *clap_host_plugin_id(void);
+CLAP_HOST_API const char *clap_host_plugin_path(void);
+
+/* Map a plugin id onto a double: 64-bit FNV-1a over the id's bytes, kept to
+ * the top 53 bits so every id a caller can name gets an integer a
+ * double -- and therefore a synchronous equation -- holds exactly. It is a
+ * name, not a secret: the point is that two different ids do not collide,
+ * not that anything is hidden. Deterministic across platforms, since a
+ * generated program embeds the value at build time and the host checks it
+ * at run time. NaN for a NULL id. */
+CLAP_HOST_API double clap_host_id_fingerprint(const char *id);
+
 /* ------------------------------------------------------------------ *
  * Parameter discovery. The ids are what the node passes to
  * clap_process(), so they are doubles: a clap_id is a uint32 and every
@@ -281,6 +299,13 @@ CLAP_HOST_API double clap_set_param(double dep, double id, double value);
  * effect the driver happened to open. NaN in, NaN out. */
 CLAP_HOST_API double clap_expect(double dep, double index);
 
+/* clap_expect(), and who the plugin is on top of where it sits: also refuse
+ * when the open plugin's id does not fingerprint to `id_fingerprint`
+ * (clap_host_id_fingerprint() applied to the expected id). An index names a
+ * slot, and the same slot in a different bundle holds a different plugin --
+ * this is the check that distinguishes them. */
+CLAP_HOST_API double clap_expect_id(double dep, double index, double id_fingerprint);
+
 /* Read the output block. NaN when `dep` does not name the current output
  * block, which is what makes a stale token a visible error rather than a
  * plausible-looking wrong answer. */
@@ -335,6 +360,8 @@ CLAP_HOST_API void clap_host_close_instance(double handle);
 CLAP_HOST_API double clap_in_copy_for(double destination, double source, double dep);
 
 CLAP_HOST_API const char * clap_host_plugin_name_for(double handle);
+CLAP_HOST_API const char * clap_host_plugin_id_for(double handle);
+CLAP_HOST_API const char * clap_host_plugin_path_for(double handle);
 CLAP_HOST_API long clap_host_open_index_for(double handle);
 CLAP_HOST_API long clap_host_n_params_for(double handle);
 CLAP_HOST_API double clap_host_param_id_for(double handle, long i);
@@ -358,6 +385,7 @@ CLAP_HOST_API double clap_in_sample_for(double handle, double dep, double i, dou
 CLAP_HOST_API double clap_process_for(double handle, double dep, double id0, double v0, double id1, double v1, double id2, double v2, double id3, double v3);
 CLAP_HOST_API double clap_set_param_for(double handle, double dep, double id, double value);
 CLAP_HOST_API double clap_expect_for(double handle, double dep, double index);
+CLAP_HOST_API double clap_expect_id_for(double handle, double dep, double index, double id_fingerprint);
 CLAP_HOST_API double clap_out_sample_for(double handle, double dep, double i, double ch);
 CLAP_HOST_API double clap_out_rms_for(double handle, double dep);
 CLAP_HOST_API double clap_out_peak_for(double handle, double dep);
