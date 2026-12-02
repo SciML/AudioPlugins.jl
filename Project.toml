@@ -19,7 +19,10 @@ JuliaC = "acedd4c2-ced6-4a15-accc-2607eb759ba2"
 AudioPluginsJuliaCExt = "JuliaC"
 
 [compat]
-CLAPHost_jll = "1.2"
+# CLAPHost_jll 1.9 is the first release exporting the plugin-identity ABI
+# (clap_plugin_id / clap_plugin_bundle / clp_expect_id); older builds are
+# caught by the runtime capability check in clap_io.jl.
+CLAPHost_jll = "1.2, 1.9"
 JuliaC = "0.3"
 LV2Host_jll = "1.2"
 Libdl = "1"

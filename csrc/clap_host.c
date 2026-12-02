@@ -93,7 +93,10 @@ typedef struct state {
     long    cap_desc;
     desc_t *desc;
     char    plugin_name[256];
-    char    plugin_path[2048];  /* bundle the open plugin came from */
+    char   *plugin_path;        /* bundle the open plugin came from -- a copy
+                                 * allocated at open and freed at close, like
+                                 * desc[]: the path is the open plugin's
+                                 * identity, so no fixed size is correct */
 
     /* Parameter cache, read once at open. */
     long   n_params;
@@ -642,7 +645,20 @@ static int clap_host_open_ctx(state_t *s, const char *path, const char *plugin_i
     s->plugin = p;
     snprintf(s->plugin_name, sizeof s->plugin_name, "%s",
              (p->desc && p->desc->name) ? p->desc->name : want);
-    snprintf(s->plugin_path, sizeof s->plugin_path, "%s", path);
+    /* The path the bundle was opened from is part of the open plugin's
+     * identity: keep all of it, whatever its length. A prefix would name a
+     * bundle that does not exist. */
+    char *bundle_path = (char *)malloc(strlen(path) + 1);
+    if (!bundle_path) {
+        set_err("out of memory recording the bundle path");
+        p->destroy(p);
+        s->plugin = NULL;
+        clap_host_close_ctx(s);
+        return 1;
+    }
+    free(s->plugin_path);
+    s->plugin_path = bundle_path;
+    strcpy(s->plugin_path, path);
 
     /* The audio-port scan is only legal while the plugin is deactivated,
      * so it happens here: before activate, and before anything is asked
@@ -719,7 +735,8 @@ static void clap_host_close_ctx(state_t *s) {
     s->steady = 0;
     s->ev_n = 0;
     s->plugin_name[0] = '\0';
-    s->plugin_path[0] = '\0';
+    free(s->plugin_path);
+    s->plugin_path = NULL;
     unload(s);
 }
 
@@ -730,7 +747,9 @@ static const char *clap_host_plugin_name_ctx(state_t *s) { return s->plugin_name
 static const char *clap_host_plugin_id_ctx(state_t *s) {
     return s->open ? s->desc[s->open_index].id : "";
 }
-static const char *clap_host_plugin_path_ctx(state_t *s) { return s->plugin_path; }
+static const char *clap_host_plugin_path_ctx(state_t *s) {
+    return s->plugin_path ? s->plugin_path : "";
+}
 
 /* 64-bit FNV-1a over the id's bytes, folded to the top 53 bits: every
  * representable id maps to an integer a double carries exactly, so the

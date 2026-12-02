@@ -92,11 +92,15 @@ end
 clap_plugin_name(instance::ClapInstance) =
     unsafe_string(ccall((:clap_host_plugin_name_for, CLAP_LIB), Cstring, (Cdouble,), instance))
 
-clap_plugin_id(instance::ClapInstance) =
-    unsafe_string(ccall((:clap_host_plugin_id_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+function clap_plugin_id(instance::ClapInstance)
+    _require_identity_abi(clap_plugin_id, CLAP_LIB)
+    return unsafe_string(ccall((:clap_host_plugin_id_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+end
 
-clap_plugin_bundle(instance::ClapInstance) =
-    unsafe_string(ccall((:clap_host_plugin_path_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+function clap_plugin_bundle(instance::ClapInstance)
+    _require_identity_abi(clap_plugin_bundle, CLAP_LIB)
+    return unsafe_string(ccall((:clap_host_plugin_path_for, CLAP_LIB), Cstring, (Cdouble,), instance))
+end
 
 clap_plugin_index(instance::ClapInstance) =
     ccall((:clap_host_open_index_for, CLAP_LIB), Clong, (Cdouble,), instance)
@@ -165,10 +169,13 @@ clp_expect(instance, dep, index) = ccall(
     instance, dep, index
 )
 
-clp_expect_id(instance, dep, index, id_fingerprint) = ccall(
-    (:clap_expect_id_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
-    instance, dep, index, id_fingerprint
-)
+function clp_expect_id(instance, dep, index, id_fingerprint)
+    _require_identity_abi(clp_expect_id, CLAP_LIB)
+    return ccall(
+        (:clap_expect_id_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
+        instance, dep, index, id_fingerprint
+    )
+end
 
 clp_out_rms(instance, dep) = ccall(
     (:clap_out_rms_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble),
