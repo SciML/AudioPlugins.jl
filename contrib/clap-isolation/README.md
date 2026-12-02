@@ -35,3 +35,4 @@ in-flight output. The probe manages the direct worker process. Normal
 AudioPlugins hosting uses its in-process API.
 
 The `CLAPIsolation` Julia test group exercises the public API with these fixtures.
+The native probe also injects pidfd and wait-status failures at the client boundary.

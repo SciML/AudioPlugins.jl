@@ -143,7 +143,10 @@ end
 
 function _dispose_isolation(build, native)
     dispose = Libdl.dlsym(build.library, :clap_isolation_dispose)
-    ccall(dispose, Cvoid, (Ptr{Cvoid},), native)
+    cleanup_error = ccall(dispose, Cint, (Ptr{Cvoid},), native)
+    if cleanup_error != 0
+        throw(IsolatedClapError(:close, :ipc_error, nothing, nothing, "worker cleanup failed (OS error $cleanup_error)"))
+    end
     return nothing
 end
 
@@ -205,8 +208,9 @@ end
 
 Open one offline CLAP effect in a dedicated worker. `path` can name a bundle
 or a plugin registered with [`register_bundle!`](@ref). An empty `plugin_id`
-selects the first descriptor for a bundle path. Supply a positive finite
-sample rate, 1–8192 frames per block, and one or two host channels. Process
+selects the first descriptor for a bundle path. Opening validates the same
+descriptors as [`clap_scan_isolated`](@ref). Supply a positive finite sample
+rate, 1–8192 frames per block, and one or two host channels. Process
 interleaved blocks with [`clap_process!`](@ref).
 
 The do-block form closes the worker on return or exception. For an explicitly
@@ -220,8 +224,8 @@ Requires x86_64 Linux with kernel 5.3 or newer, pidfds, glibc 2.34 or newer,
 and a GCC- or Clang-compatible C compiler targeting that system. The first
 opt-in call in each Julia process builds and loads the worker and client
 from the shipped sources in Scratch. Workers run with the caller's privileges.
-Timeout cleanup kills and waits for the direct worker and assumes the kernel
-can terminate it.
+Timeout cleanup signals the direct worker through its pidfd and assumes
+the kernel can terminate it. Leave child reaping to the isolation client.
 """
 mutable struct IsolatedClapInstance
     const build::_ClapIsolationBuild
@@ -258,6 +262,7 @@ function IsolatedClapInstance(
     isfinite(rate) && rate > 0 || throw(ArgumentError("sample_rate must be finite and positive"))
     1 <= block_size <= _ISOLATION_MAX_BLOCK || throw(ArgumentError("block_size must be in 1:8192"))
     1 <= channels <= 2 || throw(ArgumentError("channels must be 1 or 2"))
+    frames, host_channels = Int(block_size), Int(channels)
     deadline = _isolation_timeout(timeout)
     resolved, id = _resolve_plugin(path, plugin_id)
     bundle = _isolation_bundle(resolved, id)
@@ -270,14 +275,14 @@ function IsolatedClapInstance(
         result = ccall(
             open, Cint,
             (Ptr{Cvoid}, Cdouble, UInt32, UInt32, Cint, Ptr{UInt32}, Ref{_ClapIsolationStatus}, Ptr{UInt8}),
-            native, rate, block_size, channels, deadline, ids, status, bytes
+            native, rate, frames, host_channels, deadline, ids, status, bytes
         )
         count = _check_isolation_result(result, :open, status[], bytes)
         param_ids = Set(@view ids[1:count])
         if length(param_ids) != count || typemax(UInt32) in param_ids
             throw(IsolatedClapError(:open, :host_error, nothing, nothing, "invalid or duplicate CLAP parameter id"))
         end
-        instance = IsolatedClapInstance(build, ReentrantLock(), native, deadline, Int(block_size * channels), param_ids)
+        instance = IsolatedClapInstance(build, ReentrantLock(), native, deadline, frames * host_channels, param_ids)
         return finalizer(_finalize_isolation, instance)
     catch
         _dispose_isolation(build, native)
@@ -340,8 +345,9 @@ Advance an isolated CLAP instance by one block and return the processed
 samples. Supply exactly `block_size * channels` finite samples in the Float32
 range, interleaved by frame. `params` is an iterable of unique
 `id => value` pairs for parameters declared by the plugin and exposed by
-the host, up to 64. Values are sent
-at the block boundary and must be finite.
+the host, up to 64. Values must be finite. The first value for each id and
+each changed value become events at the block boundary. Omitted ids and
+repeated unchanged values send no event.
 
 Invalid input throws before sending a command. A host or worker failure
 throws [`IsolatedClapError`](@ref) and closes the instance.
@@ -358,6 +364,8 @@ function clap_process!(instance::IsolatedClapInstance, samples::AbstractVector{<
         output = similar(input)
         status, bytes = _isolation_result()
         process = Libdl.dlsym(instance.build.library, :clap_isolation_process)
+        native = instance.native
+        native == C_NULL && throw(ArgumentError("isolated CLAP instance is closed"))
         try
             result = ccall(
                 process, Cint,
@@ -365,7 +373,7 @@ function clap_process!(instance::IsolatedClapInstance, samples::AbstractVector{<
                     Ptr{Cvoid}, Ptr{Cdouble}, Ptr{Cdouble}, UInt32, Ptr{_ClapIsolationUpdate}, UInt32,
                     Cint, Ref{_ClapIsolationStatus}, Ptr{UInt8},
                 ),
-                instance.native, input, output, instance.samples, updates, length(updates),
+                native, input, output, instance.samples, updates, length(updates),
                 instance.timeout, status, bytes
             )
             _check_isolation_result(result, :process, status[], bytes)

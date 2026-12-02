@@ -49,6 +49,11 @@ static void fault_destroy(const clap_plugin_t *plugin) {
 
 static const clap_plugin_t *fault_create(const clap_plugin_factory_t *factory,
                                          const clap_host_t *host, const char *id) {
+    if (getenv("AP_CLAP_TEST_REFUSE_CREATE")) {
+        puts("fixture reached create callback");
+        fflush(stdout);
+        _Exit(88);
+    }
     const clap_plugin_t *plugin = factory_create(factory, host, id);
     if (plugin) {
         inst_t *instance = plugin->plugin_data;

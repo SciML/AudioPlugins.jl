@@ -40,23 +40,24 @@ static int wait_until(struct pollfd *fds, nfds_t count, int64_t deadline) {
     }
 }
 
-static int reap_worker(struct worker *worker, int terminate) {
-    if (terminate) {
-        if (worker->pidfd < 0 ||
-            (syscall(SYS_pidfd_send_signal, worker->pidfd, SIGKILL, NULL, 0) < 0 && errno != ESRCH))
-            kill(worker->pid, SIGKILL);
-    }
+static int retire_worker(struct worker *worker, int terminate, int *wait_status) {
+    int error = 0;
+    if (terminate && syscall(SYS_pidfd_send_signal, worker->pidfd, SIGKILL, NULL, 0) < 0 && errno != ESRCH)
+        error = errno;
+
+    close(worker->control);
     int status;
     pid_t reaped;
     do {
-        reaped = waitpid(worker->pid, &status, 0);
+        reaped = waitpid(worker->pid, &status, error ? WNOHANG : 0);
     } while (reaped < 0 && errno == EINTR);
+    *wait_status = reaped > 0 ? status : -1;
+    if (!error && reaped < 0 && errno != ECHILD) error = errno;
 
     if (worker->pidfd >= 0) close(worker->pidfd);
-    close(worker->control);
     munmap(worker->audio, sizeof *worker->audio);
     *worker = (struct worker){0};
-    return reaped < 0 ? -1 : status;
+    return error;
 }
 
 static int spawn_worker(pid_t *pid, const char *executable, int control, int memory,
@@ -123,7 +124,8 @@ int start_worker(struct worker *worker, const char *executable, const char *bund
     *worker = (struct worker){ .pid = pid, .pidfd = pidfd, .control = sockets[0], .audio = audio };
     if (pidfd < 0) {
         error = errno;
-        reap_worker(worker, 1);
+        int wait_status;
+        retire_worker(worker, 0, &wait_status);
         errno = error;
         return -1;
     }
@@ -146,7 +148,7 @@ struct result exchange(struct worker *worker, struct request request, int timeou
                                     MSG_DONTWAIT | MSG_TRUNC);
             if (received == sizeof result.value) {
                 result.outcome = REPLY;
-            } else if ((fds[1].revents & POLLIN) || received == 0 ||
+            } else if ((fds[1].revents & (POLLIN | POLLHUP)) || received == 0 ||
                        (received < 0 && errno == ECONNRESET)) {
                 result.outcome = WORKER_EXIT;
             }
@@ -159,11 +161,12 @@ struct result exchange(struct worker *worker, struct request request, int timeou
     if (result.outcome == REPLY || result.outcome == WORKER_EXIT) {
         int ready = wait_until(&child, 1, deadline);
         if (ready == 0) result.outcome = DEADLINE;
-        if (ready < 0 || (child.revents & POLLNVAL)) result.outcome = IPC_ERROR;
+        if (ready < 0 || (ready > 0 && !(child.revents & (POLLIN | POLLHUP)))) result.outcome = IPC_ERROR;
     }
-    result.wait_status = reap_worker(worker, result.outcome == DEADLINE || result.outcome == IPC_ERROR);
-    if (result.wait_status < 0) result.outcome = IPC_ERROR;
-    if (result.outcome == REPLY && result.wait_status != 0) result.outcome = WORKER_EXIT;
+    result.cleanup_error = retire_worker(worker, result.outcome == DEADLINE || result.outcome == IPC_ERROR,
+                                         &result.wait_status);
+    if (result.cleanup_error) result.outcome = IPC_ERROR;
+    if (result.outcome == REPLY && result.wait_status > 0) result.outcome = WORKER_EXIT;
     return result;
 }
 
@@ -176,7 +179,9 @@ static int command(struct worker *worker, struct request request, int timeout_ms
         if (WIFEXITED(result.wait_status)) status->exit_code = WEXITSTATUS(result.wait_status);
         if (WIFSIGNALED(result.wait_status)) status->signal = WTERMSIG(result.wait_status);
     }
-    if (result.outcome == REPLY) {
+    if (result.cleanup_error) {
+        snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "worker cleanup failed: %s", strerror(result.cleanup_error));
+    } else if (result.outcome == REPLY) {
         if (result.value >= 0 && result.value <= maximum) return (int)result.value;
         if (result.value == -1 && worker->pid) {
             status->outcome = HOST_ERROR;
@@ -224,7 +229,7 @@ int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t fram
 int clap_isolation_process(struct worker *worker, const double *input, double *output, uint32_t samples,
                            const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
                            struct isolation_status *status, char *error) {
-    if (!worker->pid || samples != worker->samples || samples == 0 ||
+    if (!worker || !worker->pid || samples != worker->samples || samples == 0 ||
         samples > CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN || n_updates > CLAP_HOST_MAX_PARAMS) {
         *status = (struct isolation_status){ .outcome = IPC_ERROR, .exit_code = -1 };
         snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "invalid processing buffer size");
@@ -242,7 +247,9 @@ int clap_isolation_close(struct worker *worker, int timeout_ms, struct isolation
     return command(worker, (struct request){ .operation = CLOSE }, timeout_ms, 0, status, error);
 }
 
-void clap_isolation_dispose(struct worker *worker) {
-    if (worker->pid) reap_worker(worker, 1);
+int clap_isolation_dispose(struct worker *worker) {
+    int wait_status;
+    int error = worker->pid ? retire_worker(worker, 1, &wait_status) : 0;
     free(worker);
+    return error;
 }

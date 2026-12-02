@@ -99,17 +99,24 @@ end
         fixture = joinpath(dir, "fault.clap")
         run(`$(AP._c_compiler()) -std=gnu11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $fixture $src`)
 
-        @testset "scan bounds and descriptor validation" begin
+        @testset "scan and open descriptor validation" begin
             for (mode, expected_detail) in (
                     ("large-count", "4096"), ("large-name", "255 bytes"),
-                    ("invalid-name", "invalid or duplicate"), ("duplicate-id", "invalid or duplicate"),
+                    ("invalid-name", "UTF-8"), ("duplicate-id", "duplicate"),
                 )
-                withenv(FIXTURE_MODE => mode) do
+                withenv(FIXTURE_MODE => mode, "AP_CLAP_TEST_REFUSE_CREATE" => "1") do
                     @test occursin(
                         expected_detail, expect_failure(:scan, :host_error) do
                             clap_scan_isolated(fixture)
                         end
                     )
+                    for id in ("", mode == "duplicate-id" ? "ap.onepole" : "ap.gain")
+                        @test occursin(
+                            expected_detail, expect_failure(:open, :host_error) do
+                                IsolatedClapInstance(fixture; plugin_id = id)
+                            end
+                        )
+                    end
                 end
             end
             withenv(FIXTURE_MODE => "max-name") do
@@ -174,6 +181,13 @@ end
             end
         end
 
+        @testset "narrow integer dimensions" begin
+            samples = repeat([0.5, -1.0], 255)
+            IsolatedClapInstance(bundle; block_size = UInt8(255), channels = UInt8(2)) do host
+                @test clap_process!(host, samples; params = (0 => 0.5,)) == samples .* 0.5
+            end
+        end
+
         @testset "failure, cleanup and recovery" begin
             before = resources()
             withenv(FIXTURE_MODE => "discovery") do
@@ -235,5 +249,11 @@ end
             @test !clap_is_open(saved[])
             @test resources() == before
         end
+    end
+
+    @testset "runtime build cache" begin
+        @test AP._ISOLATION_BUILD[] !== nothing
+        AP.__init__()
+        @test AP._ISOLATION_BUILD[] === nothing
     end
 end

@@ -489,8 +489,9 @@ end
 
 The input and output use interleaved samples, with exactly `block_size * channels`
 values in each vector. [`clap_process!`](@ref) takes up to 64 parameter updates
-by declared CLAP id and sends the values at a block boundary. Each instance
-keeps the plugin state between blocks. Use the do-block form or call
+by declared CLAP id. The first value and each changed value become events
+at a block boundary. Repeating an unchanged value sends no event. Each
+instance keeps the plugin state between blocks. Use the do-block form or call
 [`clap_close!`](@ref) in `finally`.
 
 This offline Julia API supports x86_64 Linux, kernel 5.3 or newer with
@@ -504,7 +505,12 @@ Each command has its own deadline. A worker exit, timeout, or host failure
 is reported as an [`IsolatedClapError`](@ref) with the command and any
 observed exit status or signal. A failed processing session discards plugin
 state and in-flight output. Start a new instance to retry. Cleanup manages
-the direct worker and assumes the kernel can terminate it. Plugin-created
+the direct worker through its pidfd and assumes the kernel can terminate it.
+If signal delivery fails, the client releases the parent IPC, makes a
+nonblocking attempt to reap the child, and reports an IPC error. The worker
+can still be alive in that case. Leave child reaping to the isolation
+client. If another reaper collects a worker, its exit status can be
+unavailable, and a fast startup exit can fail during launch. Plugin-created
 processes have their own lifetimes.
 
 The worker runs with the caller's privileges and uses the same machine and

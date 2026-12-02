@@ -54,6 +54,7 @@ struct result {
     enum outcome outcome;
     int64_t value;
     int wait_status;
+    int cleanup_error;
 };
 
 int start_worker(struct worker *worker, const char *executable, const char *bundle, const char *plugin_id);
@@ -78,6 +79,6 @@ CLAP_ISOLATION_API int clap_isolation_process(struct worker *worker, const doubl
                            const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
                            struct isolation_status *status, char *error);
 CLAP_ISOLATION_API int clap_isolation_close(struct worker *worker, int timeout_ms, struct isolation_status *status, char *error);
-CLAP_ISOLATION_API void clap_isolation_dispose(struct worker *worker);
+CLAP_ISOLATION_API int clap_isolation_dispose(struct worker *worker);
 
 #endif

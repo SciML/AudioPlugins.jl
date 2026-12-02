@@ -45,6 +45,7 @@ include("lv2_export.jl")
 # register is baked into the image and outlives the depot it pointed into.
 function __init__()
     empty!(BUNDLE_REGISTRY)
+    _ISOLATION_BUILD[] = nothing
     return nothing
 end
 
