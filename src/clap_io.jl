@@ -45,6 +45,7 @@ export build_clap_host!, clap_host_available, clap_lib_path, clap_src_path, clap
 # absolute path -- what a generated C program links against -- is
 # `clap_lib_path()`, and the C source it was built from is `clap_src_path()`.
 using CLAPHost_jll: CLAPHost_jll
+using Libdl: Libdl
 using Scratch: @get_scratch!
 
 const CLAP_HOST_AVAILABLE = CLAPHost_jll.is_available()
@@ -88,6 +89,62 @@ functions cannot load the host: host from a C program over
 `csrc/clap_host.c` instead, as `test/export/probe_step.c` does.
 """
 clap_host_available() = CLAP_HOST_AVAILABLE
+
+# The seven exports the plugin-identity ABI adds to the host library: the
+# accessors, the fingerprint helper and the id-aware guard, in default-state
+# and instance form. `dlsym`, not the JLL version, is what decides whether a
+# loaded library has them -- a `libclap_host_path` override says nothing
+# about which symbols its build carries. Probed lazily, because no handle
+# can be opened while the module precompiles, and cached per library path,
+# because a library does not change within a session and the instance API
+# can run against a different `CLAP_LIB` than this module's.
+const _IDENTITY_ABI_SYMBOLS = (
+    :clap_host_plugin_id, :clap_host_plugin_id_for,
+    :clap_host_plugin_path, :clap_host_plugin_path_for,
+    :clap_host_id_fingerprint,
+    :clap_expect_id, :clap_expect_id_for,
+)
+const _IDENTITY_ABI_OK = Dict{String, Bool}()
+const _IDENTITY_ABI_LOCK = ReentrantLock()
+
+function _identity_abi_available(lib)
+    return Base.@lock _IDENTITY_ABI_LOCK get!(_IDENTITY_ABI_OK, lib) do
+        handle = try
+            Libdl.dlopen(lib)
+        catch
+            C_NULL
+        end
+        if handle == C_NULL
+            false
+        else
+            ok = all(sym -> Libdl.dlsym_e(handle, sym) != C_NULL, _IDENTITY_ABI_SYMBOLS)
+            Libdl.dlclose(handle)
+            ok
+        end
+    end
+end
+
+# Every function over the identity ABI calls this first, on the `CLAP_LIB`
+# its own module ccalls against, so an older host library -- reachable
+# through a stale manifest or a path override -- gets an error naming what
+# is missing rather than the loader's `undefined symbol`.
+function _require_identity_abi(f, lib)
+    _identity_abi_available(lib) && return nothing
+    have = if lib == CLAP_LIB
+        CLAP_HOST_AVAILABLE ?
+            "the CLAPHost_jll $(pkgversion(CLAPHost_jll)) build" :
+            "a host library CLAPHost_jll has no build of on this platform"
+    else
+        "the host library at $lib"
+    end
+    return error(
+        "$f needs the CLAP plugin-identity ABI, which $have does not export. " *
+            "The ABI ships in CLAPHost_jll 1.9; to develop against " *
+            "csrc/clap_host.c before then, build it and set the " *
+            "libclap_host_path preference described under clap_lib_path()."
+    )
+end
+_require_identity_abi(f) = _require_identity_abi(f, CLAP_LIB)
 
 """
     clap_src_path() -> String
@@ -409,8 +466,14 @@ is: two bundles can carry a different plugin at the same index.
 
 Requires a host library built from C sources with the identity ABI (the JLL
 at version 1.9); see [`clap_lib_path`](@ref) for the development override.
+Calling it against a library that lacks the ABI — a stale manifest or a path
+override can still put one in place — errors with a message naming what is
+missing, checked by `dlsym` once per session.
 """
-clap_plugin_id() = unsafe_string(ccall((:clap_host_plugin_id, CLAP_LIB), Cstring, ()))
+function clap_plugin_id()
+    _require_identity_abi(clap_plugin_id)
+    return unsafe_string(ccall((:clap_host_plugin_id, CLAP_LIB), Cstring, ()))
+end
 
 """
     clap_plugin_bundle() -> String
@@ -421,8 +484,13 @@ full identity.
 
 Requires a host library built from C sources with the identity ABI (the JLL
 at version 1.9); see [`clap_lib_path`](@ref) for the development override.
+Calling it against a library that lacks the ABI errors with a message naming
+what is missing, checked by `dlsym` once per session.
 """
-clap_plugin_bundle() = unsafe_string(ccall((:clap_host_plugin_path, CLAP_LIB), Cstring, ()))
+function clap_plugin_bundle()
+    _require_identity_abi(clap_plugin_bundle)
+    return unsafe_string(ccall((:clap_host_plugin_path, CLAP_LIB), Cstring, ()))
+end
 
 """
     AudioPlugins.clap_id_fingerprint(id::AbstractString) -> Float64
@@ -431,8 +499,13 @@ Map a plugin id onto a `Float64`: 64-bit FNV-1a over the id's bytes, folded to
 the top 53 bits so every id gets an integer a `Float64` — and therefore a
 scalar-double node signal — carries exactly. Deterministic across platforms,
 which is what lets a generated program embed the value at build time and the
-host check it at run time. A name, not a secret: the point is that distinct
-ids do not collide, not that anything is hidden.
+host check it at run time.
+
+The check it feeds is probabilistic: 53 bits cannot give every id a distinct
+value, so distinct ids *can* collide — for the few ids a model is built
+around a collision is astronomically unlikely (about one chance in 2^53 per
+pair of ids), but a fingerprint match is evidence of identity, not proof of
+it. A name, not a secret, either: nothing about the id is hidden.
 
 This is the fingerprint [`clp_expect_id`](@ref AudioPlugins.clp_expect_id)
 compares against; a generator emits `clap_id_fingerprint(expected_id)` beside
@@ -868,18 +941,22 @@ clp_expect(dep, index) =
 [`clp_expect`](@ref AudioPlugins.clp_expect), and who the plugin is on top of
 where it sits: also refuses when the open plugin's id does not fingerprint to
 `id_fingerprint` — [`clap_id_fingerprint`](@ref AudioPlugins.clap_id_fingerprint)
-applied to the expected id. An index names a slot in a bundle, and the same
-slot in a different bundle holds a different plugin; this is the check that
-distinguishes them.
+applied to the expected id, a probabilistic identity check. An index names a
+slot in a bundle, and the same slot in a different bundle holds a different
+plugin; this is the check that distinguishes them.
 
 Requires a host library built from C sources with the identity ABI (the JLL
 at version 1.9); see [`clap_lib_path`](@ref) for the development override.
+Calling it against a library that lacks the ABI errors with a message naming
+what is missing, checked by `dlsym` once per session.
 """
-clp_expect_id(dep, index, id_fingerprint) =
-    ccall(
-    (:clap_expect_id, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
-    dep, index, id_fingerprint
-)
+function clp_expect_id(dep, index, id_fingerprint)
+    _require_identity_abi(clp_expect_id)
+    return ccall(
+        (:clap_expect_id, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
+        dep, index, id_fingerprint
+    )
+end
 
 """
     AudioPlugins.clp_out_rms(dep) -> Float64

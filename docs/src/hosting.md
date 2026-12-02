@@ -167,7 +167,9 @@ different plugin than descriptor index 137 of another. Where the check must surv
 bundle that is not the one the model was built against — a generated per-plugin
 component is the case — `AudioPlugins.clp_expect_id` also compares the open plugin's
 id. The expected id crosses the scalar-double ABI as its
-[`AudioPlugins.clap_id_fingerprint`](@ref), which a generator emits beside the index:
+[`AudioPlugins.clap_id_fingerprint`](@ref), which a generator emits beside the index —
+a probabilistic identity check: distinct ids can collide, at about one chance in
+2^53 per pair:
 
 ```julia
 fp  = AP.clap_id_fingerprint("org.example.Reverb")  # at build time

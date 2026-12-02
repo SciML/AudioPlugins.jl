@@ -165,11 +165,12 @@ CLAP_HOST_API const char *clap_host_plugin_path(void);
 
 /* Map a plugin id onto a double: 64-bit FNV-1a over the id's bytes, kept to
  * the top 53 bits so every id a caller can name gets an integer a
- * double -- and therefore a synchronous equation -- holds exactly. It is a
- * name, not a secret: the point is that two different ids do not collide,
- * not that anything is hidden. Deterministic across platforms, since a
- * generated program embeds the value at build time and the host checks it
- * at run time. NaN for a NULL id. */
+ * double -- and therefore a synchronous equation -- holds exactly. The check
+ * it feeds is probabilistic: 53 bits cannot give every id a distinct value,
+ * so a fingerprint match is evidence of identity rather than proof of it --
+ * about one chance in 2^53 per pair of ids. Deterministic across platforms,
+ * since a generated program embeds the value at build time and the host
+ * checks it at run time. NaN for a NULL id. */
 CLAP_HOST_API double clap_host_id_fingerprint(const char *id);
 
 /* ------------------------------------------------------------------ *
@@ -301,9 +302,10 @@ CLAP_HOST_API double clap_expect(double dep, double index);
 
 /* clap_expect(), and who the plugin is on top of where it sits: also refuse
  * when the open plugin's id does not fingerprint to `id_fingerprint`
- * (clap_host_id_fingerprint() applied to the expected id). An index names a
- * slot, and the same slot in a different bundle holds a different plugin --
- * this is the check that distinguishes them. */
+ * (clap_host_id_fingerprint() applied to the expected id, a probabilistic
+ * identity check). An index names a slot, and the same slot in a different
+ * bundle holds a different plugin -- this is the check that distinguishes
+ * them. */
 CLAP_HOST_API double clap_expect_id(double dep, double index, double id_fingerprint);
 
 /* Read the output block. NaN when `dep` does not name the current output
