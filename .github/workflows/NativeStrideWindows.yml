@@ -25,5 +25,7 @@ jobs:
           path-type: inherit
           install: mingw-w64-x86_64-gcc
       - name: Test native input stride
+        env:
+          GROUP: NativeStride
         run: >-
-          julia --project=. -e 'using Pkg; Pkg.activate(; temp=true); Pkg.develop(path="."); Pkg.add(PackageSpec(name="vst3sdk_jll", version="3.8")); include("test/native_stride_tests.jl")'
+          julia --project=. -e 'using Pkg; Pkg.test()'

@@ -157,12 +157,10 @@ The native live engine supports **CLAP, LV2, and VST3**, with isolated
 sessions, bounded audio/event queues, and native timer or playback/capture
 drivers. Linux, macOS, and Windows platform code supplies control dispatch and
 optional realtime priority. [`docs/src/live.md`](docs/src/live.md) documents
-device selection, lifecycle rules, supported layouts, and limits. The default
-`library` is the registered host JLL (`CLAPHost_jll`, `LV2Host_jll`, or
-`VST3Host_jll`), which exports the live ABI; `library` also accepts another
-live-capable build. A general live release requires passing CI on the supported
-targets, physical playback and capture checks for each native backend, and host
-JLLs registered from the reviewed, merged source.
+building, device selection, lifecycle rules, supported layouts, and limits.
+The registered host JLLs export the experimental live ABI. Pass `library` to
+select a source-built library. Cross-platform CI, physical-device validation, and JLL
+publication gate the general release for issue #8.
 
 ## Plugin collections
 

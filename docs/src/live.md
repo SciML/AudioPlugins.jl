@@ -187,17 +187,18 @@ Linux probes also run address/undefined/thread sanitizers and 32-bit builds.
 Allocation guards check the linked host path; they cannot certify allocations
 inside arbitrary shared-library plugins.
 
-A general live release requires passing CI on the supported targets and physical
-playback and capture checks, including unplug and replug, on each native backend.
-Null-device smoke tests cover the registered artifacts without exercising real
-devices. Pin the Yggdrasil recipes to the full reviewed, merged `AudioPlugins.jl`
-commit. Build and register the host JLLs before raising the compatibility floor
-for a new live ABI.
+Before a general binary release, require passing CI for supported targets and
+physical playback/capture checks (including unplug/replug) on each native
+backend. After the source merges, pin the Yggdrasil host recipes to that commit,
+build and register the JLLs, then raise compatibility floors and make live mode
+available from those artifacts. The source PR does not publish a v2 release or
+claim completion of hardware validation.
 
-The recipe template at `contrib/yggdrasil/live-hosts.patch` requires a full
-merged source commit in `AUDIOPLUGINS_LIVE_COMMIT`. The registered host recipes
-are maintained in Yggdrasil for
-[CLAPHost](https://github.com/JuliaPackaging/Yggdrasil/blob/master/C/CLAPHost/build_tarballs.jl),
-[LV2Host](https://github.com/JuliaPackaging/Yggdrasil/blob/master/L/LV2Host/build_tarballs.jl),
-and
-[VST3Host](https://github.com/JuliaPackaging/Yggdrasil/blob/master/V/VST3Host/build_tarballs.jl).
+The prepared recipe update is `contrib/yggdrasil/live-hosts.patch`. From a clean
+Yggdrasil checkout, apply it with `git apply --check` followed by `git apply`.
+Set `AUDIOPLUGINS_LIVE_COMMIT` to the full merged AudioPlugins source commit
+before building each recipe. The proposed JLL versions are 1.3.0; the patch adds
+live symbols to each existing host library, installs the public headers, retains
+the offline ABI, and includes the miniaudio licence. It deliberately requires
+an explicit commit instead of shipping a moving branch. BinaryBuilder builds
+and artifact registration must precede a Julia compatibility-floor change.
