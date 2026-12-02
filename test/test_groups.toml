@@ -80,3 +80,7 @@ os = ["ubuntu-latest", "macos-latest", "windows-latest"]
 [NativeStride]
 versions = ["lts", "1"]
 os = ["ubuntu-latest", "macos-latest", "windows-latest"]
+
+[CLAPIsolation]
+versions = ["lts", "1"]
+os = ["ubuntu-latest"]

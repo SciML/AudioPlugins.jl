@@ -32,6 +32,7 @@ module AudioPlugins
 
 include("clap_io.jl")
 include("clap_instances.jl")
+include("clap_isolation.jl")
 include("clap_live.jl")
 include("lv2_io.jl")
 include("vst3_io.jl")
@@ -44,6 +45,7 @@ include("lv2_export.jl")
 # register is baked into the image and outlives the depot it pointed into.
 function __init__()
     empty!(BUNDLE_REGISTRY)
+    _ISOLATION_BUILD[] = nothing
     return nothing
 end
 
