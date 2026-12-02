@@ -59,8 +59,10 @@ Failure of an isolated CLAP operation. `operation` is one of `:start`, `:scan`,
 exit code or terminating signal when available. `detail` carries the host or
 transport diagnostic when available.
 
-If an operation and its cleanup both fail, a `CompositeException` carries
-the operation error first and the cleanup error second.
+If a Julia-side cleanup throws while handling an operation error, a
+`CompositeException` carries the operation error first and the cleanup
+error second. A retirement failure reported within a native command
+produces a single `IsolatedClapError` with reason `:ipc_error`.
 """
 struct IsolatedClapError <: Exception
     operation::Symbol
@@ -119,7 +121,7 @@ function _isolation_bundle(path::AbstractString, id::AbstractString)
     occursin('\0', id) && throw(ArgumentError("CLAP plugin id contains a NUL"))
     ncodeunits(id) < _ISOLATION_DESCRIPTOR_BYTES ||
         throw(ArgumentError("CLAP plugin id must fit in 255 bytes"))
-    return abspath(path)
+    return isabspath(path) ? String(path) : joinpath(pwd(), path)
 end
 
 function _start_isolation(build, bundle, id)
@@ -372,17 +374,17 @@ Invalid input throws before sending a command. A host or worker failure
 throws [`IsolatedClapError`](@ref) and closes the instance.
 """
 function clap_process!(instance::IsolatedClapInstance, samples::AbstractVector{<:Real}; params = ())
+    clap_is_open(instance) || throw(ArgumentError("isolated CLAP instance is closed"))
+    length(samples) == instance.samples ||
+        throw(ArgumentError("isolated CLAP needs exactly $(instance.samples) interleaved samples"))
+    input = Vector{Float64}(samples)
+    all(x -> isfinite(x) && abs(x) <= floatmax(Float32), input) ||
+        throw(ArgumentError("samples must be finite and fit in Float32"))
+    updates = _isolation_updates(params, instance.param_ids)
+    output = similar(input)
+    status, bytes = _isolation_result()
+    process = Libdl.dlsym(instance.build.library, :clap_isolation_process)
     return lock(instance.lock) do
-        instance.native == C_NULL && throw(ArgumentError("isolated CLAP instance is closed"))
-        length(samples) == instance.samples ||
-            throw(ArgumentError("isolated CLAP needs exactly $(instance.samples) interleaved samples"))
-        input = Vector{Float64}(samples)
-        all(x -> isfinite(x) && abs(x) <= floatmax(Float32), input) ||
-            throw(ArgumentError("samples must be finite and fit in Float32"))
-        updates = _isolation_updates(params, instance.param_ids)
-        output = similar(input)
-        status, bytes = _isolation_result()
-        process = Libdl.dlsym(instance.build.library, :clap_isolation_process)
         native = instance.native
         native == C_NULL && throw(ArgumentError("isolated CLAP instance is closed"))
         try

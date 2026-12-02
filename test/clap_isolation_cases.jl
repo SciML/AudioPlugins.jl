@@ -94,6 +94,42 @@ end
         end
     end
 
+    @testset "symlink followed by parent traversal" begin
+        mktempdir() do dir
+            parent = mkpath(joinpath(dir, "target"))
+            nested = mkpath(joinpath(parent, "nested"))
+            symlink(nested, joinpath(dir, "link"))
+            cp(bundle, joinpath(parent, "effect.clap"))
+
+            relative = joinpath("link", "..", "effect.clap")
+            cd(dir) do
+                for path in (relative, joinpath(dir, relative))
+                    @test clap_scan_isolated(path) == expected
+                    @test IsolatedClapInstance(path; block_size = length(INPUT)) do host
+                        clap_process!(host, INPUT; params = (0 => 0.5,)) == INPUT .* 0.5
+                    end
+                end
+            end
+        end
+    end
+
+    @testset "parameter iteration can query the host from another task" begin
+        IsolatedClapInstance(bundle; block_size = length(INPUT)) do host
+            @sync begin
+                params = (
+                    begin
+                        observer = @async clap_is_open(host)
+                        timedwait(() -> istaskdone(observer), 5) == :ok ||
+                            error("clap_is_open did not finish during parameter iteration")
+                        @test fetch(observer)
+                        0 => gain
+                    end for gain in (0.5,)
+                )
+                @test clap_process!(host, INPUT; params) == INPUT .* 0.5
+            end
+        end
+    end
+
     mktempdir() do dir
         src = joinpath(@__DIR__, "..", "contrib", "clap-isolation", "fault_fixture.c")
         fixture = joinpath(dir, "fault.clap")
