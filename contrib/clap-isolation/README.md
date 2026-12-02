@@ -1,8 +1,8 @@
 # CLAP process isolation prototype
 
-Run from the repository root on Linux x86_64 with a C compiler and a kernel
-that supports `memfd_create` and pidfds. Point `TMPDIR` at a writable scratch
-directory and run the probe.
+Run from the repository root on Linux x86_64 with a C compiler, GNU
+coreutils `timeout`, and a kernel that supports `memfd_create` and pidfds.
+Point `TMPDIR` at a writable scratch directory and run the probe.
 
 ```sh
 contrib/clap-isolation/test.sh
@@ -10,7 +10,8 @@ contrib/clap-isolation/test.sh
 
 The script compiles the native host, the test fixture, its fault-injecting
 variant, and the probe and worker executables. It removes its build directory
-on exit.
+on exit. Each probe invocation has a 30-second process-group watchdog with
+a one-second grace period between SIGTERM and SIGKILL.
 
 The probe checks that discovery, instance initialization, and processing exits
 terminate an in-process caller with status 86. With a fresh executable worker,

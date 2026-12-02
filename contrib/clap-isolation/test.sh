@@ -7,6 +7,7 @@ trap 'rm -rf -- "$build"' EXIT
 cc="${CC:-cc}"
 flags=(-std=gnu11 -O2 -Wall -Wextra -Werror)
 source_dir=contrib/clap-isolation
+watchdog=(timeout --verbose --kill-after=1s 30s)
 
 "$cc" "${flags[@]}" -fPIC -shared -o "$build/clean.clap" test/plugins/ap_test_plugins.c
 "$cc" "${flags[@]}" -fPIC -shared -o "$build/fault.clap" "$source_dir/fault_fixture.c"
@@ -15,12 +16,12 @@ source_dir=contrib/clap-isolation
 
 for fault in discovery initialization processing; do
     status=0
-    AP_CLAP_TEST_FAULT="$fault" "$build/probe" --in-process "$build/fault.clap" || status=$?
+    AP_CLAP_TEST_FAULT="$fault" "${watchdog[@]}" "$build/probe" --in-process "$build/fault.clap" || status=$?
     echo "in-process $fault exited $status"
     test "$status" -eq 86
 done
 
-"$build/probe" "$build/worker" "$build/clean.clap" "$build/fault.clap" | tee "$build/worker.log"
+"${watchdog[@]}" "$build/probe" "$build/worker" "$build/clean.clap" "$build/fault.clap" | tee "$build/worker.log"
 grep -Fxq "fixture wrote to stdout during processing" "$build/worker.log"
 grep -Fxq "fixture reached hang callback" "$build/worker.log"
 echo "CLAP isolation probe passed"
