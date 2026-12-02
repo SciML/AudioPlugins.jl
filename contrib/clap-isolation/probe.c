@@ -1,4 +1,4 @@
-#include "protocol.h"
+#include "../../csrc/clap_isolation.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -47,10 +47,11 @@ static double sample(int i) { return (i - 7) / 8.0; }
 
 static struct result process(struct worker *worker, double gain, int timeout_ms) {
     for (int i = 0; i < FRAMES * CHANNELS; i++) worker->audio->input[i] = sample(i);
-    return exchange(worker, (struct request){ .operation = PROCESS, .param_id = 0, .param_value = gain }, timeout_ms);
+    worker->audio->updates[0] = (struct parameter_update){ .id = 0, .value = gain };
+    return exchange(worker, (struct request){ .operation = PROCESS, .n_updates = 1 }, timeout_ms);
 }
 
-static int exact_gain(const struct audio_buffers *audio, double gain) {
+static int exact_gain(const struct isolation_buffers *audio, double gain) {
     for (int i = 0; i < FRAMES * CHANNELS; i++) {
         if (audio->output[i] != sample(i) * gain) return 0;
     }
@@ -102,7 +103,7 @@ static void exercise(const char *executable, const char *bundle, const char *fau
         }
 
         const char *stage[] = { "discover three descriptors", "open ap.gain", "process gain block", "close and exit" };
-        int replied = expect_reply(result, operation == SCAN ? 3 : 0);
+        int replied = expect_reply(result, operation == SCAN ? 3 : operation == OPEN ? 1 : 0);
         check(replied, stage[operation]);
         if (!replied) break;
         if (operation == PROCESS) {

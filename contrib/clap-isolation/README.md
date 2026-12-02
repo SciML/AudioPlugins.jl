@@ -8,8 +8,8 @@ Point `TMPDIR` at a writable scratch directory and run the probe.
 contrib/clap-isolation/test.sh
 ```
 
-The script compiles the native host, the test fixture, its fault-injecting
-variant, and the probe and worker executables. It removes its build directory
+The script compiles the shipped native host, worker and client, the test
+fixture and its fault-injecting variant, and the probe executable. It removes its build directory
 on exit. Each probe invocation has a watchdog that sends SIGKILL to the
 probe's process group at 30 seconds.
 
@@ -29,7 +29,9 @@ client serializes commands and owns the child's lifecycle. Each command
 uses a monotonic deadline. On timeout the client sends SIGKILL and reaps
 the worker. Reaping assumes the kernel can terminate the process.
 
-This is an offline crash containment experiment. Plugins run with the
+The package's Julia API uses the same transport for offline crash containment. Plugins run with the
 caller's privileges. A worker failure discards its plugin state and any
 in-flight output. The probe manages the direct worker process. Normal
 AudioPlugins hosting uses its in-process API.
+
+The `CLAPIsolation` Julia test group exercises the public API with these fixtures.

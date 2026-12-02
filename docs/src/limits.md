@@ -3,16 +3,15 @@
 These are properties of the design as it stands, not bugs waiting on a fix in the next
 patch release. Each is tracked as an issue.
 
-## Plugins run in-process
+## [In-process hosting is the default](@id Plugins-run-in-process)
 
-Third-party binary code is loaded into the Julia process and called directly. There is no
-sandbox: a plugin that segfaults takes the Julia process down with it, and a plugin that
-corrupts memory corrupts yours.
+The default host loads third-party binary code into the Julia process. A
+plugin that segfaults can take the Julia process down with it.
 
-Out-of-process hosting is the robust answer, and it is a much larger project — a
-separate process, a shared-memory audio transport, and a protocol for the lifecycle and
-the parameter events. In-process is fine for offline work, and offline work is what this
-is for.
+[Isolated CLAP hosting](@ref) is an opt-in crash containment feature for
+offline Julia calls on x86_64 Linux. The worker runs with the caller's
+privileges and loses its plugin state on failure. Isolation for other
+formats and platforms and the native generated-graph ABI remain open.
 
 Tracked as [issue #7](https://github.com/SciML/AudioPlugins.jl/issues/7).
 

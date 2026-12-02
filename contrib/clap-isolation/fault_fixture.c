@@ -2,11 +2,16 @@
 #include "../../test/plugins/ap_test_plugins.c"
 #undef clap_entry
 
+#include <fcntl.h>
 #include <unistd.h>
 
-static void trigger_fault(const char *stage) {
+static bool fault_is(const char *stage) {
     const char *fault = getenv("AP_CLAP_TEST_FAULT");
-    if (!fault || strcmp(fault, stage) != 0) return;
+    return fault && strcmp(fault, stage) == 0;
+}
+
+static void trigger_fault(const char *stage) {
+    if (!fault_is(stage)) return;
 
     printf("fixture reached %s callback\n", stage);
     fflush(stdout);
@@ -18,6 +23,8 @@ static void trigger_fault(const char *stage) {
 
 static bool fault_entry_init(const char *path) {
     trigger_fault("discovery");
+    const char *parent_fd = getenv("AP_CLAP_TEST_PARENT_FD");
+    if (parent_fd && fcntl(atoi(parent_fd), F_GETFD) >= 0) _Exit(87);
     return entry_init(path);
 }
 
@@ -29,9 +36,15 @@ static bool fault_plugin_init(const clap_plugin_t *plugin) {
 static clap_process_status fault_process(const clap_plugin_t *plugin, const clap_process_t *process) {
     trigger_fault("processing");
     trigger_fault("hang");
+    if (fault_is("process-error")) return CLAP_PROCESS_ERROR;
     puts("fixture wrote to stdout during processing");
     fflush(stdout);
     return plug_process(plugin, process);
+}
+
+static void fault_destroy(const clap_plugin_t *plugin) {
+    trigger_fault("teardown");
+    plug_destroy(plugin);
 }
 
 static const clap_plugin_t *fault_create(const clap_plugin_factory_t *factory,
@@ -40,14 +53,36 @@ static const clap_plugin_t *fault_create(const clap_plugin_factory_t *factory,
     if (plugin) {
         inst_t *instance = plugin->plugin_data;
         instance->plugin.init = fault_plugin_init;
+        instance->plugin.destroy = fault_destroy;
         instance->plugin.process = fault_process;
     }
     return plugin;
 }
 
+static uint32_t fault_count(const clap_plugin_factory_t *factory) {
+    return fault_is("large-count") ? 4097u : factory_count(factory);
+}
+
+static const clap_plugin_descriptor_t *fault_descriptor(const clap_plugin_factory_t *factory, uint32_t index) {
+    const clap_plugin_descriptor_t *desc = factory_desc(factory, index);
+    if (index != 0 || !desc) return desc;
+    static clap_plugin_descriptor_t changed;
+    static char long_name[257];
+    changed = *desc;
+    if (fault_is("large-name") || fault_is("max-name")) {
+        size_t size = fault_is("large-name") ? 256 : 255;
+        memset(long_name, 'x', size);
+        long_name[size] = '\0';
+        changed.name = long_name;
+    }
+    if (fault_is("invalid-name")) changed.name = "\xff";
+    if (fault_is("duplicate-id")) changed.id = DESC_ONEPOLE.id;
+    return &changed;
+}
+
 static const clap_plugin_factory_t FAULT_FACTORY = {
-    .get_plugin_count = factory_count,
-    .get_plugin_descriptor = factory_desc,
+    .get_plugin_count = fault_count,
+    .get_plugin_descriptor = fault_descriptor,
     .create_plugin = fault_create,
 };
 

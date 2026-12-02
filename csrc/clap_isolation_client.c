@@ -1,0 +1,248 @@
+#define _GNU_SOURCE
+#include "clap_isolation.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#if !defined(__GLIBC__)
+#  error CLAP isolation requires glibc 2.34 or newer
+#elif !__GLIBC_PREREQ(2, 34)
+#  error CLAP isolation requires glibc 2.34 or newer
+#endif
+
+extern char **environ;
+
+int64_t monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return 1000 * (int64_t)now.tv_sec + now.tv_nsec / 1000000;
+}
+
+static int wait_until(struct pollfd *fds, nfds_t count, int64_t deadline) {
+    for (;;) {
+        int64_t remaining = deadline - monotonic_ms();
+        if (remaining <= 0) return 0;
+        int ready = poll(fds, count, (int)remaining);
+        if (ready < 0 && errno == EINTR) continue;
+        return ready;
+    }
+}
+
+static int reap_worker(struct worker *worker, int terminate) {
+    if (terminate) {
+        if (worker->pidfd < 0 ||
+            (syscall(SYS_pidfd_send_signal, worker->pidfd, SIGKILL, NULL, 0) < 0 && errno != ESRCH))
+            kill(worker->pid, SIGKILL);
+    }
+    int status;
+    pid_t reaped;
+    do {
+        reaped = waitpid(worker->pid, &status, 0);
+    } while (reaped < 0 && errno == EINTR);
+
+    if (worker->pidfd >= 0) close(worker->pidfd);
+    close(worker->control);
+    munmap(worker->audio, sizeof *worker->audio);
+    *worker = (struct worker){0};
+    return reaped < 0 ? -1 : status;
+}
+
+static int spawn_worker(pid_t *pid, const char *executable, int control, int memory,
+                        const char *bundle, const char *plugin_id) {
+    int control_copy = fcntl(control, F_DUPFD_CLOEXEC, CLAP_ISOLATION_MEMORY_FD + 1);
+    if (control_copy < 0) return errno;
+    int memory_copy = fcntl(memory, F_DUPFD_CLOEXEC, CLAP_ISOLATION_MEMORY_FD + 1);
+    if (memory_copy < 0) {
+        int error = errno;
+        close(control_copy);
+        return error;
+    }
+
+    char *const args[] = { (char *)executable, (char *)bundle, (char *)plugin_id, NULL };
+    posix_spawnattr_t attributes;
+    int error = posix_spawnattr_init(&attributes);
+    if (!error) {
+        posix_spawn_file_actions_t actions;
+        error = posix_spawn_file_actions_init(&actions);
+        if (!error) {
+            sigset_t mask;
+            sigemptyset(&mask);
+            error = posix_spawnattr_setsigmask(&attributes, &mask);
+            if (!error) error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
+            if (!error) error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+            if (!error) error = posix_spawn_file_actions_adddup2(&actions, control_copy, CLAP_ISOLATION_CONTROL_FD);
+            if (!error) error = posix_spawn_file_actions_adddup2(&actions, memory_copy, CLAP_ISOLATION_MEMORY_FD);
+            if (!error) error = posix_spawn_file_actions_addclosefrom_np(&actions, CLAP_ISOLATION_MEMORY_FD + 1);
+            if (!error) error = posix_spawn(pid, executable, &actions, &attributes, args, environ);
+            posix_spawn_file_actions_destroy(&actions);
+        }
+        posix_spawnattr_destroy(&attributes);
+    }
+    close(memory_copy);
+    close(control_copy);
+    return error;
+}
+
+int start_worker(struct worker *worker, const char *executable, const char *bundle, const char *plugin_id) {
+    int memory = memfd_create("clap-isolation", MFD_CLOEXEC);
+    if (memory < 0) return -1;
+
+    int error = 0;
+    struct isolation_buffers *audio = MAP_FAILED;
+    int sockets[2];
+    pid_t pid;
+    if (ftruncate(memory, sizeof *audio) != 0 ||
+        (audio = mmap(NULL, sizeof *audio, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0)) == MAP_FAILED ||
+        socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0) {
+        error = errno;
+    } else {
+        error = spawn_worker(&pid, executable, sockets[1], memory, bundle, plugin_id);
+        close(sockets[1]);
+        if (error) close(sockets[0]);
+    }
+    close(memory);
+    if (error) {
+        if (audio != MAP_FAILED) munmap(audio, sizeof *audio);
+        errno = error;
+        return -1;
+    }
+
+    int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
+    *worker = (struct worker){ .pid = pid, .pidfd = pidfd, .control = sockets[0], .audio = audio };
+    if (pidfd < 0) {
+        error = errno;
+        reap_worker(worker, 1);
+        errno = error;
+        return -1;
+    }
+    return 0;
+}
+
+struct result exchange(struct worker *worker, struct request request, int timeout_ms) {
+    struct result result = { .outcome = IPC_ERROR, .wait_status = -1 };
+    if (!worker->pid) return result;
+    int64_t deadline = monotonic_ms() + timeout_ms;
+    struct pollfd child = { .fd = worker->pidfd, .events = POLLIN };
+    ssize_t sent = send(worker->control, &request, sizeof request, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (sent == sizeof request) {
+        struct pollfd fds[] = { { .fd = worker->control, .events = POLLIN }, child };
+        int ready = wait_until(fds, 2, deadline);
+        if (ready == 0) {
+            result.outcome = DEADLINE;
+        } else if (ready > 0) {
+            ssize_t received = recv(worker->control, &result.value, sizeof result.value,
+                                    MSG_DONTWAIT | MSG_TRUNC);
+            if (received == sizeof result.value) {
+                result.outcome = REPLY;
+            } else if ((fds[1].revents & POLLIN) || received == 0 ||
+                       (received < 0 && errno == ECONNRESET)) {
+                result.outcome = WORKER_EXIT;
+            }
+        }
+    } else if (sent < 0 && (errno == EPIPE || errno == ECONNRESET)) {
+        result.outcome = WORKER_EXIT;
+    }
+
+    if (result.outcome == REPLY && request.operation != CLOSE) return result;
+    if (result.outcome == REPLY || result.outcome == WORKER_EXIT) {
+        int ready = wait_until(&child, 1, deadline);
+        if (ready == 0) result.outcome = DEADLINE;
+        if (ready < 0 || (child.revents & POLLNVAL)) result.outcome = IPC_ERROR;
+    }
+    result.wait_status = reap_worker(worker, result.outcome == DEADLINE || result.outcome == IPC_ERROR);
+    if (result.wait_status < 0) result.outcome = IPC_ERROR;
+    if (result.outcome == REPLY && result.wait_status != 0) result.outcome = WORKER_EXIT;
+    return result;
+}
+
+static int command(struct worker *worker, struct request request, int timeout_ms, int maximum,
+                   struct isolation_status *status, char *error) {
+    struct result result = exchange(worker, request, timeout_ms);
+    *status = (struct isolation_status){ .outcome = result.outcome, .exit_code = -1 };
+    error[0] = '\0';
+    if (result.wait_status >= 0) {
+        if (WIFEXITED(result.wait_status)) status->exit_code = WEXITSTATUS(result.wait_status);
+        if (WIFSIGNALED(result.wait_status)) status->signal = WTERMSIG(result.wait_status);
+    }
+    if (result.outcome == REPLY) {
+        if (result.value >= 0 && result.value <= maximum) return (int)result.value;
+        if (result.value == -1 && worker->pid) {
+            status->outcome = HOST_ERROR;
+            memcpy(error, worker->audio->error, CLAP_ISOLATION_ERROR_BYTES);
+            error[CLAP_ISOLATION_ERROR_BYTES - 1] = '\0';
+        } else {
+            status->outcome = IPC_ERROR;
+            snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "invalid worker reply");
+        }
+    }
+    return -1;
+}
+
+struct worker *clap_isolation_start(const char *executable, const char *bundle, const char *plugin_id,
+                                   char *error) {
+    struct worker *worker = malloc(sizeof *worker);
+    if (!worker || start_worker(worker, executable, bundle, plugin_id) != 0) {
+        snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "launch worker (exec, shared IPC, pidfd): %s", strerror(errno));
+        free(worker);
+        return NULL;
+    }
+    return worker;
+}
+
+int clap_isolation_scan(struct worker *worker, int timeout_ms, struct descriptor *descriptors,
+                        struct isolation_status *status, char *error) {
+    int count = command(worker, (struct request){ .operation = SCAN }, timeout_ms,
+                        CLAP_ISOLATION_MAX_DESCRIPTORS, status, error);
+    if (count > 0) memcpy(descriptors, worker->audio->descriptors, (size_t)count * sizeof *descriptors);
+    return count;
+}
+
+int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t frames, uint32_t channels,
+                        int timeout_ms, uint32_t *ids, struct isolation_status *status, char *error) {
+    struct request request = { .operation = OPEN, .frames = frames, .channels = channels,
+                               .sample_rate = sample_rate };
+    int count = command(worker, request, timeout_ms, CLAP_HOST_MAX_PARAMS, status, error);
+    if (count >= 0) {
+        worker->samples = frames * channels;
+        memcpy(ids, worker->audio->parameter_ids, (size_t)count * sizeof *ids);
+    }
+    return count;
+}
+
+int clap_isolation_process(struct worker *worker, const double *input, double *output, uint32_t samples,
+                           const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
+                           struct isolation_status *status, char *error) {
+    if (!worker->pid || samples != worker->samples || samples == 0 ||
+        samples > CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN || n_updates > CLAP_HOST_MAX_PARAMS) {
+        *status = (struct isolation_status){ .outcome = IPC_ERROR, .exit_code = -1 };
+        snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "invalid processing buffer size");
+        return -1;
+    }
+    memcpy(worker->audio->input, input, samples * sizeof *input);
+    if (n_updates) memcpy(worker->audio->updates, updates, n_updates * sizeof *updates);
+    struct request request = { .operation = PROCESS, .n_updates = n_updates };
+    int result = command(worker, request, timeout_ms, 0, status, error);
+    if (result == 0) memcpy(output, worker->audio->output, samples * sizeof *output);
+    return result;
+}
+
+int clap_isolation_close(struct worker *worker, int timeout_ms, struct isolation_status *status, char *error) {
+    return command(worker, (struct request){ .operation = CLOSE }, timeout_ms, 0, status, error);
+}
+
+void clap_isolation_dispose(struct worker *worker) {
+    if (worker->pid) reap_worker(worker, 1);
+    free(worker);
+}

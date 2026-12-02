@@ -12,6 +12,9 @@
 #define CLAP_HOST_BUILD 1
 #include "clap_host.h"
 #include "vendor/clap/clap.h"
+#ifdef CLAP_ISOLATED_WORKER
+#  include "clap_isolation.h"
+#endif
 
 #ifdef _WIN32
 #  define WIN32_LEAN_AND_MEAN
@@ -364,7 +367,11 @@ static void unload(state_t *s) {
  * bound on what a factory is believed when it answers get_plugin_count. A
  * module reporting millions has misread its own memory; refuse it rather
  * than allocate for it. */
-#define CLAP_HOST_SCAN_SANITY 65536
+#ifdef CLAP_ISOLATED_WORKER
+#  define CLAP_HOST_SCAN_SANITY CLAP_ISOLATION_MAX_DESCRIPTORS
+#else
+#  define CLAP_HOST_SCAN_SANITY 65536
+#endif
 
 /* Grow the cache to at least `n` entries. Never shrinks, so scanning a big
  * bundle and then a small one does not churn the allocation. */
@@ -455,6 +462,17 @@ static long clap_host_scan_ctx(state_t *s, const char *path) {
     }
     for (uint32_t i = 0; i < n; i++) {
         const clap_plugin_descriptor_t *d = f->get_plugin_descriptor(f, i);
+#ifdef CLAP_ISOLATED_WORKER
+        if (!d || !d->id || !d->name || !d->id[0] || !d->name[0] ||
+            strnlen(d->id, CLAP_HOST_DESC_STR) == CLAP_HOST_DESC_STR ||
+            strnlen(d->name, CLAP_HOST_DESC_STR) == CLAP_HOST_DESC_STR) {
+            set_err("plugin descriptor %u needs a nonempty id and name of at most %d bytes",
+                    i, CLAP_HOST_DESC_STR - 1);
+            s->n_desc = 0;
+            unload(s);
+            return -1;
+        }
+#endif
         if (!d) continue;
         copy_desc(&s->desc[s->n_desc], d);
         s->n_desc++;

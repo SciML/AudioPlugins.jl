@@ -11,8 +11,8 @@ watchdog=(timeout --verbose --signal=KILL 30s)
 
 "$cc" "${flags[@]}" -fPIC -shared -o "$build/clean.clap" test/plugins/ap_test_plugins.c
 "$cc" "${flags[@]}" -fPIC -shared -o "$build/fault.clap" "$source_dir/fault_fixture.c"
-"$cc" "${flags[@]}" -o "$build/worker" "$source_dir/worker.c" csrc/clap_host.c -ldl -lm
-"$cc" "${flags[@]}" -o "$build/probe" "$source_dir/probe.c" "$source_dir/client.c" csrc/clap_host.c -ldl -lm
+"$cc" "${flags[@]}" -o "$build/worker" -DCLAP_ISOLATED_WORKER csrc/clap_isolation_worker.c csrc/clap_host.c -ldl -lm
+"$cc" "${flags[@]}" -o "$build/probe" "$source_dir/probe.c" csrc/clap_isolation_client.c csrc/clap_host.c -ldl -lm
 
 for fault in discovery initialization processing; do
     status=0
