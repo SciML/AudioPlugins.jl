@@ -10,8 +10,8 @@ contrib/clap-isolation/test.sh
 
 The script compiles the native host, the test fixture, its fault-injecting
 variant, and the probe and worker executables. It removes its build directory
-on exit. Each probe invocation has a 30-second process-group watchdog with
-a one-second grace period between SIGTERM and SIGKILL.
+on exit. Each probe invocation has a watchdog that sends SIGKILL to the
+probe's process group at 30 seconds.
 
 The probe checks that discovery, instance initialization, and processing exits
 terminate an in-process caller with status 86. With a fresh executable worker,

@@ -7,7 +7,7 @@ trap 'rm -rf -- "$build"' EXIT
 cc="${CC:-cc}"
 flags=(-std=gnu11 -O2 -Wall -Wextra -Werror)
 source_dir=contrib/clap-isolation
-watchdog=(timeout --verbose --kill-after=1s 30s)
+watchdog=(timeout --verbose --signal=KILL 30s)
 
 "$cc" "${flags[@]}" -fPIC -shared -o "$build/clean.clap" test/plugins/ap_test_plugins.c
 "$cc" "${flags[@]}" -fPIC -shared -o "$build/fault.clap" "$source_dir/fault_fixture.c"
