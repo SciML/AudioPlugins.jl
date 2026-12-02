@@ -12,6 +12,9 @@
 #define CLAP_HOST_BUILD 1
 #include "clap_host.h"
 #include "vendor/clap/clap.h"
+#ifdef CLAP_ISOLATED_WORKER
+#  include "clap_isolation.h"
+#endif
 
 #ifdef _WIN32
 #  define WIN32_LEAN_AND_MEAN
@@ -364,7 +367,11 @@ static void unload(state_t *s) {
  * bound on what a factory is believed when it answers get_plugin_count. A
  * module reporting millions has misread its own memory; refuse it rather
  * than allocate for it. */
-#define CLAP_HOST_SCAN_SANITY 65536
+#ifdef CLAP_ISOLATED_WORKER
+#  define CLAP_HOST_SCAN_SANITY CLAP_ISOLATION_MAX_DESCRIPTORS
+#else
+#  define CLAP_HOST_SCAN_SANITY 65536
+#endif
 
 /* Grow the cache to at least `n` entries. Never shrinks, so scanning a big
  * bundle and then a small one does not churn the allocation. */
@@ -396,6 +403,61 @@ static void copy_desc(desc_t *out, const clap_plugin_descriptor_t *d) {
         out->n_features++;
     }
 }
+
+#ifdef CLAP_ISOLATED_WORKER
+static int valid_utf8(const char *text, size_t size) {
+    const unsigned char *p = (const unsigned char *)text;
+    while (size) {
+        unsigned first = *p++;
+        size--;
+        if (first < 0x80) continue;
+        if (first < 0xc2 || first > 0xf4) return 0;
+        size_t continuation = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (size < continuation) return 0;
+        unsigned second = *p;
+        if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second > 0x9f) ||
+            (first == 0xf0 && second < 0x90) || (first == 0xf4 && second > 0x8f))
+            return 0;
+        size -= continuation;
+        for (size_t i = 0; i < continuation; i++) {
+            if ((*p++ & 0xc0) != 0x80) return 0;
+        }
+    }
+    return 1;
+}
+
+static int check_isolated_descriptor(const clap_plugin_descriptor_t *d, uint32_t index) {
+    size_t id_size = d && d->id ? strnlen(d->id, CLAP_HOST_DESC_STR) : 0;
+    size_t name_size = d && d->name ? strnlen(d->name, CLAP_HOST_DESC_STR) : 0;
+    if (!id_size || !name_size || id_size == CLAP_HOST_DESC_STR || name_size == CLAP_HOST_DESC_STR) {
+        set_err("plugin descriptor %u needs a nonempty id and name of at most %d bytes",
+                index, CLAP_HOST_DESC_STR - 1);
+        return 0;
+    }
+    if (!valid_utf8(d->id, id_size) || !valid_utf8(d->name, name_size)) {
+        set_err("plugin descriptor %u has an id or name that is not valid UTF-8", index);
+        return 0;
+    }
+    return 1;
+}
+
+static int compare_descriptor_ids(const void *left, const void *right) {
+    return strcmp(*(const char *const *)left, *(const char *const *)right);
+}
+
+static int check_isolated_descriptor_ids(const state_t *s) {
+    const char *ids[CLAP_ISOLATION_MAX_DESCRIPTORS];
+    for (long i = 0; i < s->n_desc; i++) ids[i] = s->desc[i].id;
+    qsort(ids, (size_t)s->n_desc, sizeof *ids, compare_descriptor_ids);
+    for (long i = 1; i < s->n_desc; i++) {
+        if (strcmp(ids[i - 1], ids[i]) == 0) {
+            set_err("duplicate CLAP plugin id '%s'", ids[i]);
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif
 
 static long clap_host_scan_ctx(state_t *s, const char *path) {
     ERR[0] = '\0';
@@ -455,10 +517,24 @@ static long clap_host_scan_ctx(state_t *s, const char *path) {
     }
     for (uint32_t i = 0; i < n; i++) {
         const clap_plugin_descriptor_t *d = f->get_plugin_descriptor(f, i);
+#ifdef CLAP_ISOLATED_WORKER
+        if (!check_isolated_descriptor(d, i)) {
+            s->n_desc = 0;
+            unload(s);
+            return -1;
+        }
+#endif
         if (!d) continue;
         copy_desc(&s->desc[s->n_desc], d);
         s->n_desc++;
     }
+#ifdef CLAP_ISOLATED_WORKER
+    if (!check_isolated_descriptor_ids(s)) {
+        s->n_desc = 0;
+        unload(s);
+        return -1;
+    }
+#endif
     if (s->n_desc == 0) {
         set_err("%s contains no usable plugin descriptors", path);
         unload(s);

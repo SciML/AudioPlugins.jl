@@ -423,7 +423,14 @@ function _resolve_plugin(path::AbstractString, plugin_id::AbstractString)
     return (hit.bundle, hit.id)
 end
 
-"Deactivate, destroy and unload. Safe when nothing is open."
+"""
+    clap_close!()
+    clap_close!(instance::IsolatedClapInstance)
+
+Deactivate, destroy and unload. The zero-argument method closes the default
+host. Passing an [`IsolatedClapInstance`](@ref) closes and reaps its worker.
+Closing an already closed host is safe.
+"""
 function clap_close!()
     _COMP[] = nothing
     ccall((:clap_host_close, CLAP_LIB), Cvoid, ())
@@ -522,9 +529,11 @@ end
 
 """
     clap_is_open() -> Bool
+    clap_is_open(instance::IsolatedClapInstance) -> Bool
 
 Whether a plugin is currently open. A failed [`clap_open!`](@ref) leaves this
-`false`: there is no half-open state.
+`false`: there is no half-open state. An isolated instance reports `true`
+until it is closed or a command reports a failure.
 """
 clap_is_open() = ccall((:clap_host_is_open, CLAP_LIB), Cdouble, ()) > 0.5
 

@@ -39,11 +39,33 @@ block processing, latency) and built by `export_plugin` from a step function:
 | **LV2** | ISC, vendored | implemented and tested, discovery through lilv | from a C step: binary plus generated Turtle |
 | **VST3** | MIT since SDK 3.8, from `vst3sdk_jll` | implemented and tested | from a C step; needs a C++ compiler and the SDK |
 
+## Opt-in CLAP process isolation
+
+For offline Julia processing on x86_64 Linux, use a separate worker for
+discovery, plugin initialization, processing, and teardown.
+
+```julia
+using AudioPlugins
+bundle = clap_test_bundle()
+clap_scan_isolated(bundle)
+
+output = IsolatedClapInstance(bundle; plugin_id = "ap.gain", block_size = 4) do gain
+    clap_process!(gain, [0.5, -1.0, 0.25, 0.75]; params = (0 => 0.5,))
+end
+# [0.25, -0.5, 0.125, 0.375]
+```
+
+The first opt-in call builds the shipped helper and client in Scratch.
+It needs a C compiler, glibc 2.34 or newer, and Linux 5.3 or newer with pidfds.
+On a worker failure the caller receives an `IsolatedClapError` and the worker's
+plugin state is discarded. The worker runs with the caller's privileges.
+The default API uses in-process hosting.
+
 ## How the hosts are shipped
 
 The hosts (`csrc/clap_host.c`, `csrc/lv2_host.c`, `csrc/vst3_host.cpp`) are built by
 [Yggdrasil](https://github.com/JuliaPackaging/Yggdrasil) and shipped prebuilt as
-`CLAPHost_jll`, `LV2Host_jll` and `VST3Host_jll`, so using this package needs no C or C++ toolchain
+`CLAPHost_jll`, `LV2Host_jll` and `VST3Host_jll`, so default hosting needs no C or C++ toolchain
 and writes nothing into the package directory. The JLLs are *in addition to* `csrc/`,
 not a replacement: the sources stay in the repository because a generated standalone
 program links them directly, with no Julia present. `clap_lib_path()` / `lv2_lib_path()` /
@@ -159,7 +181,7 @@ downloaded: with no sublibrary installed the registry is empty and `clap_open!` 
 exactly as it always did. That is the point — the collections worth bundling are mostly
 GPL, and an MIT package that merely knows how to host them must not make that a
 transitive obligation of everyone who installs it. Installing one is opt-in, by name, and
-what you load runs in-process (see "Known limits").
+the default host loads plugins in-process (see "Known limits").
 
 ## Why the API looks like C rather than like Julia
 
@@ -459,9 +481,10 @@ deactivates the others (a sidechain input, event buses); no editor is ever creat
 
 ## Known limits
 
-- **Third-party binary code runs in-process.** A plugin that segfaults takes the Julia
-  process down with it. Out-of-process hosting is the robust answer and is a much larger
-  project; in-process is fine for offline work, and that is what this is for.
+- **The default host runs third-party code in-process.** A plugin that segfaults takes
+  the Julia process down with it. [Opt-in process isolation](#opt-in-clap-process-isolation)
+  covers offline CLAP calls from Julia on x86_64 Linux. Its worker shares the caller's
+  privileges.
 - **The synchronous offline hosts do not provide realtime discipline.** CLAP and VST3 alike
   ask a host to keep an audio thread that never blocks and never allocates (VST3 additionally distinguishes
   the main thread from the processing thread; the synchronous offline host calls everything from whichever

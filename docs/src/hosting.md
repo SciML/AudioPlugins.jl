@@ -9,8 +9,8 @@ independent effects that can coexist in a chain.
 
 The package ships its own CLAP bundle for testing — a gain, a one-pole filter and a
 16-sample lookahead — so there is something to host without fetching a third-party
-binary. [`clap_test_bundle`](@ref) compiles it (this is one of the two places a C
-compiler is needed) and returns its path:
+binary. [`clap_test_bundle`](@ref) compiles it with a C compiler and
+returns its path.
 
 ```julia
 using AudioPlugins
@@ -465,6 +465,65 @@ third-party binary.
 The bundle registry above is CLAP-only: [`register_bundle!`](@ref) scans a `.clap`
 module, and an LV2 search path — a list of directories rather than one module — does not
 fit that shape. Name the search path at [`lv2_open!`](@ref) instead.
+
+## Isolated CLAP hosting
+
+Use [`clap_scan_isolated`](@ref) to discover a bundle in a separate process
+and [`IsolatedClapInstance`](@ref) to initialize and process one plugin in
+a dedicated worker. The default `clap_scan` and `clap_open!` API uses
+in-process hosting.
+
+```julia
+using AudioPlugins
+
+bundle = clap_test_bundle()
+descriptors = clap_scan_isolated(bundle; timeout = 5)
+
+output = IsolatedClapInstance(
+    bundle; plugin_id = descriptors[1].id, block_size = 4, channels = 2, timeout = 5
+) do gain
+    samples = [0.5, -1.0, 0.25, 0.75, -0.5, 1.0, 0.125, -0.25]
+    clap_process!(gain, samples; params = (0 => 0.5,))
+end
+# [0.25, -0.5, 0.125, 0.375, -0.25, 0.5, 0.0625, -0.125]
+```
+
+The input and output use interleaved samples, with exactly `block_size * channels`
+values in each vector. [`clap_process!`](@ref) takes up to 64 parameter updates
+by declared CLAP id. The first value and each changed value become events
+at a block boundary. Repeating an unchanged value sends no event. Each
+instance keeps the plugin state between blocks. Use the do-block form or call
+[`clap_close!`](@ref) in `finally`.
+
+This offline Julia API supports x86_64 Linux, kernel 5.3 or newer with
+working pidfds, glibc 2.34 or newer, and a GCC- or Clang-compatible C11
+compiler targeting that system. It builds the shipped C worker and client
+once per Julia process on first use in an executable Scratch directory.
+The Julia caller and worker exchange audio through an anonymous shared
+mapping. Plugin stdout and stderr use the caller's standard streams.
+
+Each command has its own deadline. A worker exit, timeout, or host failure
+is reported as an [`IsolatedClapError`](@ref) with the command and any
+observed exit status or signal. A failed processing session discards plugin
+state and in-flight output. Start a new instance to retry. Cleanup manages
+the direct worker through its pidfd and assumes the kernel can terminate it.
+If signal delivery fails, the client releases the parent IPC, makes a
+nonblocking attempt to reap the child, and reports an IPC error. The worker
+can still be alive in that case. Leave child reaping to the isolation
+client. If another reaper collects a worker, its exit status can be
+unavailable, and a fast startup exit can fail during launch. Plugin-created
+processes have their own lifetimes.
+
+The worker runs with the caller's privileges and uses the same machine and
+filesystem. Isolation provides crash containment for offline CLAP on the
+supported platform. Live audio and generated graphs use their own host APIs.
+
+```@docs
+IsolatedClapInstance
+IsolatedClapError
+clap_scan_isolated
+clap_process!
+```
 
 ## Several CLAP effects at once
 

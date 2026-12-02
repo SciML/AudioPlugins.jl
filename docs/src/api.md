@@ -40,6 +40,12 @@ clap_plugin_bundle
 clap_last_error
 ```
 
+## Offline CLAP isolation
+
+[`IsolatedClapInstance`](@ref), [`IsolatedClapError`](@ref),
+[`clap_scan_isolated`](@ref), and [`clap_process!`](@ref) are documented
+in [Isolated CLAP hosting](@ref).
+
 ## Native live hosting
 
 ```@docs
