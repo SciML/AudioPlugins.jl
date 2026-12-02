@@ -548,8 +548,15 @@ A repeated id keeps its last queued value, and explicit process slots take
 precedence. A fresh input block or a block copy clears pending parameters.
 
 Copying requires equal sample rates, block sizes and host channel counts.
-Tokens identify an instance's current block. Foreign or stale tokens and closed
-handles return `NaN` (or zero for validity readers). Closing one instance, scanning,
+A raw numeric `handle` or block token is meaningful only to the format and host
+library that issued it: the libraries number them independently, so the same
+value can name unrelated effects or blocks. Instance operators accept an instance
+object of their own format, or a `Real` handle, which carries no format to check.
+Tokens identify an instance's current block. The offline operators that consume or
+read a block, including `*_copy` and the output readers, refuse foreign or stale
+tokens. The `*_expect` identity guards do not: they return any finite token
+unchanged when the discovery index matches. Closed handles return `NaN` (or zero
+for validity readers). [Live sessions](live.md) take no block tokens. Closing one instance, scanning,
 or opening the default plugin leaves its peers usable. Latency is reported
 without compensation.
 

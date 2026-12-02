@@ -30,6 +30,7 @@ struct Lv2Instance
 end
 
 Base.cconvert(::Type{Cdouble}, instance::Lv2Instance) = instance.handle
+const _Lv2Handle = Union{Lv2Instance, Real}
 
 function Lv2Instance(
         path::AbstractString; uri::AbstractString = "",
@@ -89,7 +90,7 @@ lv2_copy!(destination::Lv2Instance, source::Lv2Instance, token::Real) =
 Scalar-double node operator for [`lv2_copy!`](@ref). Pass instances or their
 numeric handles; the destination receives the source's current output block.
 """
-lv2_copy(destination, source, token) = ccall(
+lv2_copy(destination::_Lv2Handle, source::_Lv2Handle, token) = ccall(
     (:lv2_in_copy_for, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     destination, source, token
 )
@@ -164,47 +165,47 @@ function lv2_params(instance::Lv2Instance)
 end
 
 # Each overload remains a named ccall, so generated C can use the same ABI.
-lv2_in_tone(instance, t, waveform, freq, amp) = ccall(
+lv2_in_tone(instance::_Lv2Handle, t, waveform, freq, amp) = ccall(
     (:lv2_in_tone_for, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, t, waveform, freq, amp
 )
 
-lv2_process(instance, dep, id0, v0, id1, v1, id2, v2, id3, v3) = ccall(
+lv2_process(instance::_Lv2Handle, dep, id0, v0, id1, v1, id2, v2, id3, v3) = ccall(
     (:lv2_process_for, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, id0, v0, id1, v1, id2, v2, id3, v3
 )
 
-lv2_set(instance, dep, id, value) = ccall(
+lv2_set(instance::_Lv2Handle, dep, id, value) = ccall(
     (:lv2_set_param_for, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, id, value
 )
 
-lv2_expect(instance, dep, index) = ccall(
+lv2_expect(instance::_Lv2Handle, dep, index) = ccall(
     (:lv2_expect_for, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     instance, dep, index
 )
 
-lv2_out_rms(instance, dep) = ccall(
+lv2_out_rms(instance::_Lv2Handle, dep) = ccall(
     (:lv2_out_rms_for, LV2_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-lv2_out_peak(instance, dep) = ccall(
+lv2_out_peak(instance::_Lv2Handle, dep) = ccall(
     (:lv2_out_peak_for, LV2_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-lv2_out_valid(instance, dep) = ccall(
+lv2_out_valid(instance::_Lv2Handle, dep) = ccall(
     (:lv2_out_valid_for, LV2_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-lv2_in_sample(instance, dep, i, ch) = ccall(
+lv2_in_sample(instance::_Lv2Handle, dep, i, ch) = ccall(
     (:lv2_in_sample_for, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, i, ch
 )
 
-lv2_out_sample(instance, dep, i, ch) = ccall(
+lv2_out_sample(instance::_Lv2Handle, dep, i, ch) = ccall(
     (:lv2_out_sample_for, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, i, ch
 )
@@ -234,8 +235,9 @@ lv2_set(dep, id, value) = ccall((:lv2_set_param, LV2_LIB), Cdouble, (Cdouble, Cd
     AudioPlugins.lv2_expect(dep, index) -> token
     AudioPlugins.lv2_expect(instance, dep, index) -> token
 
-Check the zero-based discovery index of the open plugin and return `dep`.
-A mismatched identity or an invalid dependency returns `NaN`.
+Returns a finite dependency unchanged when the plugin's zero-based discovery
+index matches. An index mismatch or a nonfinite dependency returns `NaN`. The
+consuming operator validates block ownership and freshness.
 """
 lv2_expect(dep, index) = ccall((:lv2_expect, LV2_LIB), Cdouble, (Cdouble, Cdouble), dep, index)
 
@@ -251,7 +253,7 @@ function lv2_atom_ports(instance::Lv2Instance)
     ]
 end
 
-lv2_in_midi(instance, dep, port, frame, b0, b1, b2) = ccall(
+lv2_in_midi(instance::_Lv2Handle, dep, port, frame, b0, b1, b2) = ccall(
     (:lv2_in_midi_for, LV2_LIB), Cdouble,
     (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, port, frame, b0, b1, b2

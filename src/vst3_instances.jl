@@ -30,6 +30,7 @@ struct Vst3Instance
 end
 
 Base.cconvert(::Type{Cdouble}, instance::Vst3Instance) = instance.handle
+const _Vst3Handle = Union{Vst3Instance, Real}
 
 function Vst3Instance(
         path::AbstractString; class_id::AbstractString = "",
@@ -89,7 +90,7 @@ vst3_copy!(destination::Vst3Instance, source::Vst3Instance, token::Real) =
 Scalar-double node operator for [`vst3_copy!`](@ref). Pass instances or their
 numeric handles; the destination receives the source's current output block.
 """
-vst3_copy(destination, source, token) = ccall(
+vst3_copy(destination::_Vst3Handle, source::_Vst3Handle, token) = ccall(
     (:vst3_in_copy_for, VST3_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     destination, source, token
 )
@@ -156,47 +157,47 @@ function vst3_params(instance::Vst3Instance)
 end
 
 # Each overload remains a named ccall, so generated C can use the same ABI.
-vst3_in_tone(instance, t, waveform, freq, amp) = ccall(
+vst3_in_tone(instance::_Vst3Handle, t, waveform, freq, amp) = ccall(
     (:vst3_in_tone_for, VST3_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, t, waveform, freq, amp
 )
 
-vst3_process(instance, dep, id0, v0, id1, v1, id2, v2, id3, v3) = ccall(
+vst3_process(instance::_Vst3Handle, dep, id0, v0, id1, v1, id2, v2, id3, v3) = ccall(
     (:vst3_process_for, VST3_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, id0, v0, id1, v1, id2, v2, id3, v3
 )
 
-vst3_set(instance, dep, id, value) = ccall(
+vst3_set(instance::_Vst3Handle, dep, id, value) = ccall(
     (:vst3_set_param_for, VST3_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, id, value
 )
 
-vst3_expect(instance, dep, index) = ccall(
+vst3_expect(instance::_Vst3Handle, dep, index) = ccall(
     (:vst3_expect_for, VST3_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     instance, dep, index
 )
 
-vst3_out_rms(instance, dep) = ccall(
+vst3_out_rms(instance::_Vst3Handle, dep) = ccall(
     (:vst3_out_rms_for, VST3_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-vst3_out_peak(instance, dep) = ccall(
+vst3_out_peak(instance::_Vst3Handle, dep) = ccall(
     (:vst3_out_peak_for, VST3_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-vst3_out_valid(instance, dep) = ccall(
+vst3_out_valid(instance::_Vst3Handle, dep) = ccall(
     (:vst3_out_valid_for, VST3_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-vst3_in_sample(instance, dep, i, ch) = ccall(
+vst3_in_sample(instance::_Vst3Handle, dep, i, ch) = ccall(
     (:vst3_in_sample_for, VST3_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, i, ch
 )
 
-vst3_out_sample(instance, dep, i, ch) = ccall(
+vst3_out_sample(instance::_Vst3Handle, dep, i, ch) = ccall(
     (:vst3_out_sample_for, VST3_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, i, ch
 )
@@ -228,8 +229,9 @@ vst3_set(dep, id, value) = ccall((:vst3_set_param, VST3_LIB), Cdouble, (Cdouble,
     AudioPlugins.vst3_expect(dep, index) -> token
     AudioPlugins.vst3_expect(instance, dep, index) -> token
 
-Check the zero-based discovery index of the open plugin and return `dep`.
-A mismatched identity or an invalid dependency returns `NaN`.
+Returns a finite dependency unchanged when the plugin's zero-based discovery
+index matches. An index mismatch or a nonfinite dependency returns `NaN`. The
+consuming operator validates block ownership and freshness.
 """
 vst3_expect(dep, index) = ccall((:vst3_expect, VST3_LIB), Cdouble, (Cdouble, Cdouble), dep, index)
 

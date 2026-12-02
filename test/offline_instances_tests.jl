@@ -301,3 +301,106 @@ end
         lv2_close!()
     end
 end
+
+# Handles count up separately in each host library and are never reused.
+function colliding_instances(open_a, open_b, close_a, close_b)
+    a, b = open_a(), open_b()
+    while a.handle != b.handle
+        if a.handle < b.handle
+            close_a(a)
+            a = open_a()
+        else
+            close_b(b)
+            b = open_b()
+        end
+    end
+    return a, b
+end
+
+const CLAP_BUNDLE = clap_test_bundle(; force = true)
+const OPERATOR_FORMATS = (
+    (; format = :lv2, ops = :lv2_, constructor = Lv2Instance, path = LV2_PATH, id = (; uri = "urn:audioplugins:test:gain"), gain = 0.5),
+    (; format = :vst3, ops = :vst3_, constructor = Vst3Instance, path = VST3_BUNDLE, id = (; class_id = AudioPlugins.VST3_TEST_GAIN), gain = 0.125),
+    (; format = :clap, ops = :clp_, constructor = ClapInstance, path = CLAP_BUNDLE, id = (; plugin_id = "ap.gain"), gain = 0.5),
+)
+driver(f, name) = getfield(AudioPlugins, Symbol(f.format, "_", name))
+operator(f, name) = getfield(AudioPlugins, Symbol(f.ops, name))
+open_effect(f) = f.constructor(f.path; f.id..., block_size = 32)
+process_block(f, effect, token) = operator(f, :process)(effect, token, -1, 0, -1, 0, -1, 0, -1, 0)
+
+const FOREIGN_PAIRS = [(t, f) for t in OPERATOR_FORMATS for f in OPERATOR_FORMATS if t.format != f.format]
+
+@testset "$(target.format) operators reject $(foreign.format) objects" for (target, foreign) in FOREIGN_PAIRS
+    effect, other = colliding_instances(
+        () -> open_effect(target), () -> open_effect(foreign),
+        driver(target, :close!), driver(foreign, :close!)
+    )
+    try
+        @test effect.handle == other.handle
+        op(name) = operator(target, name)
+        index = driver(target, :plugin_index)(effect)
+        token = driver(target, :fill!)(effect, ones(32))
+        @test_throws MethodError process_block(target, other, token)
+        @test_throws MethodError op(:set)(other, token, 0, target.gain)
+        @test_throws MethodError op(:expect)(other, token, index)
+        @test_throws MethodError op(:in_tone)(other, 0, 2, 0, 1)
+        @test_throws MethodError op(:copy)(other, effect, token)
+        @test_throws MethodError op(:copy)(effect, other, token)
+        @test_throws MethodError op(:copy)(other, effect.handle, token)
+        @test_throws MethodError op(:copy)(effect.handle, other, token)
+        for name in (:out_rms, :out_peak, :out_valid)
+            @test_throws MethodError op(name)(other, token)
+        end
+        for name in (:in_sample, :out_sample)
+            @test_throws MethodError op(name)(other, token, 0, 0)
+        end
+        if target.format == :clap
+            @test_throws MethodError op(:expect_id)(other, token, index, 0)
+        elseif target.format == :lv2
+            for bytes in ((0xF8,), (0xC0, 5), (0x90, 60, 127))
+                @test_throws MethodError op(:in_midi)(other, token, 1, 0, bytes...)
+            end
+        end
+        @test driver(target, :n_process)(effect) == 0
+        output = process_block(target, effect, token)
+        @test driver(target, :out)(effect, output) == ones(32)
+        @test driver(target, :n_process)(effect) == 1
+    finally
+        driver(target, :close!)(effect)
+        driver(foreign, :close!)(other)
+    end
+end
+
+@testset "$(f.format) operators accept objects and numeric handles" for f in OPERATOR_FORMATS
+    effect, peer = open_effect(f), open_effect(f)
+    try
+        op(name) = operator(f, name)
+        fill_block = driver(f, :fill!)
+        index = driver(f, :plugin_index)(effect)
+        for argument in (effect, effect.handle)
+            token = fill_block(effect, ones(32))
+            @test op(:expect)(argument, token, index) == token
+            @test op(:set)(argument, token, 0, f.gain) == token
+            @test op(:in_sample)(argument, token, 0, 0) == 1
+            output = process_block(f, argument, token)
+            @test op(:out_valid)(argument, output) == 1
+            @test op(:out_rms)(argument, output) == op(:out_peak)(argument, output) == 0.5
+            @test op(:out_sample)(argument, output, 0, 0) == 0.5
+            for destination in (peer, peer.handle)
+                copied = op(:copy)(destination, argument, output)
+                @test driver(f, :out)(peer, process_block(f, peer, copied)) == fill(0.5, 32)
+            end
+            @test isfinite(op(:in_tone)(argument, 0, 2, 0, 1))
+        end
+        @testset "index guard forwards unissued tokens" begin
+            driver(f, :reset_counters!)(effect)
+            token = fill_block(effect, ones(32))
+            @test op(:expect)(effect, token - 100, index) == token - 100
+            @test isnan(process_block(f, effect, op(:expect)(effect, token - 100, index)))
+            @test driver(f, :n_process)(effect) == 0
+        end
+    finally
+        driver(f, :close!)(effect)
+        driver(f, :close!)(peer)
+    end
+end

@@ -525,7 +525,7 @@ must be complete for its status byte (e.g. a note-on needs all three);
 variable-length sysex is refused. The driver-side [`lv2_midi!`](@ref) turns a
 refusal into an error.
 """
-lv2_in_midi(dep, port, frame, b0, b1 = NaN, b2 = NaN) =
+lv2_in_midi(dep::Real, port, frame, b0, b1 = NaN, b2 = NaN) =
     ccall(
     (:lv2_in_midi, LV2_LIB), Cdouble,
     (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
