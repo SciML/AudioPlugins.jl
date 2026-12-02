@@ -514,6 +514,8 @@ lv2_in_sample(dep, i, ch) =
     ccall((:lv2_in_sample, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble), dep, i, ch)
 """
     AudioPlugins.lv2_in_midi(dep, port, frame, b0[, b1[, b2]]) -> token
+    AudioPlugins.lv2_in_midi(instance::Lv2Instance, dep, port, frame, b0[, b1[, b2]]) -> token
+    AudioPlugins.lv2_in_midi(handle, dep, port, frame, b0, b1, b2) -> token
 
 Queue a MIDI event on atom input `port` at sample `frame` of the block `dep`
 names. Returns `dep` so queued events chain into [`lv2_process`](@ref), `NaN`

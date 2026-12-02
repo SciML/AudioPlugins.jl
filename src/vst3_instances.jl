@@ -107,7 +107,7 @@ vst3_is_open(instance::Vst3Instance) =
     ccall((:vst3_host_is_open_for, VST3_LIB), Cdouble, (Cdouble,), instance) > 0.5
 
 vst3_block_size(instance::Vst3Instance) =
-    Int(ccall((:vst3_host_block_size_for, VST3_LIB), Cdouble, (Cdouble,), instance))
+    _offline_int_or_zero(ccall((:vst3_host_block_size_for, VST3_LIB), Cdouble, (Cdouble,), instance))
 
 vst3_sample_rate(instance::Vst3Instance) =
     ccall((:vst3_host_sample_rate_for, VST3_LIB), Cdouble, (Cdouble,), instance)
@@ -118,11 +118,11 @@ vst3_n_process(instance::Vst3Instance) =
 vst3_param_count(instance::Vst3Instance) =
     ccall((:vst3_host_n_params_for, VST3_LIB), Clong, (Cdouble,), instance)
 
-"Number of audio input channels declared by the instance."
+"Number of audio input channels declared by the `Vst3Instance`."
 vst3_n_audio_in(instance::Vst3Instance) =
     Int(ccall((:vst3_host_n_audio_in_for, VST3_LIB), Cdouble, (Cdouble,), instance))
 
-"Number of audio output channels declared by the instance."
+"Number of audio output channels declared by the `Vst3Instance`."
 vst3_n_audio_out(instance::Vst3Instance) =
     Int(ccall((:vst3_host_n_audio_out_for, VST3_LIB), Cdouble, (Cdouble,), instance))
 
@@ -201,10 +201,10 @@ vst3_out_sample(instance, dep, i, ch) = ccall(
     instance, dep, i, ch
 )
 
-"Zero-based index of the instance's plugin in its discovery list; `-1` when closed."
+"Zero-based index of the `Vst3Instance` plugin in its discovery list; `-1` when closed."
 vst3_plugin_index(instance::Vst3Instance) = ccall((:vst3_host_open_index_for, VST3_LIB), Clong, (Cdouble,), instance)
 
-vst3_channels(instance::Vst3Instance) = Int(ccall((:vst3_host_channels_for, VST3_LIB), Cdouble, (Cdouble,), instance))
+vst3_channels(instance::Vst3Instance) = _offline_int_or_zero(ccall((:vst3_host_channels_for, VST3_LIB), Cdouble, (Cdouble,), instance))
 
 vst3_plugin_id(instance::Vst3Instance) = unsafe_string(ccall((:vst3_host_plugin_id_for, VST3_LIB), Cstring, (Cdouble,), instance))
 

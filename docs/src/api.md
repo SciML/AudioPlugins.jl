@@ -4,7 +4,7 @@
 CurrentModule = AudioPlugins
 ```
 
-Every exported name is listed here. Names shown as `AudioPlugins.something` are not
+Every exported name is listed here or in [Instance API](instances.md). Names shown as `AudioPlugins.something` are not
 exported: they are the format-extension interface and the node-side operators, documented
 because writing a new format or driving the processing path needs them.
 
@@ -40,7 +40,7 @@ clap_plugin_bundle
 clap_last_error
 ```
 
-## Experimental native live hosting
+## Native live hosting
 
 ```@docs
 LiveSession

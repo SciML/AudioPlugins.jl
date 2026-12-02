@@ -47,17 +47,18 @@ const VST3_BUNDLE = vst3_test_bundle(SDK; force = true)
     end
 end
 
-for (format, constructor, path, gain_id, pole_id, idkey, scale) in (
-        (:lv2, OI.Lv2Instance, LV2_PATH, "urn:audioplugins:test:gain", "urn:audioplugins:test:onepole", :uri, 1),
-        (:vst3, OI.Vst3Instance, VST3_BUNDLE, AudioPlugins.VST3_TEST_GAIN, AudioPlugins.VST3_TEST_ONEPOLE, :class_id, 4),
-    )
-    api(name) = getfield(OI, Symbol(format, "_", name))
+for mod in (AudioPlugins, OI), (format, constructor, path, gain_id, pole_id, idkey, scale) in (
+            (:lv2, mod.Lv2Instance, LV2_PATH, "urn:audioplugins:test:gain", "urn:audioplugins:test:onepole", :uri, 1),
+            (:vst3, mod.Vst3Instance, VST3_BUNDLE, AudioPlugins.VST3_TEST_GAIN, AudioPlugins.VST3_TEST_ONEPOLE, :class_id, 4),
+        )
+    api(name) = getfield(mod, Symbol(format, "_", name))
     create(id; kwargs...) = constructor(path; NamedTuple{(idkey,)}((id,))..., block_size = 32, kwargs...)
     process(inst, token; id = -1, value = 0) = api(:process)(inst, token, id, value, -1, 0, -1, 0, -1, 0)
-    @testset "$format independent instances" begin
+    @testset "$mod $format independent instances" begin
         gain, pole, other = create(gain_id), create(pole_id), create(gain_id)
         try
             @test api(:plugin_name)(gain) == "AudioPlugins Test Gain"
+            @test api(format == :lv2 ? :plugin_uri : :plugin_id)(gain) == gain_id
             @test api(:params)(gain)[1].max == 4
             @test api(:params)(pole)[1].max == 1
             @test api(:param_count)(gain) == 1
@@ -66,15 +67,15 @@ for (format, constructor, path, gain_id, pole_id, idkey, scale) in (
             @test api(:channels)(gain) == api(:n_audio_in)(gain) == api(:n_audio_out)(gain) == 1
             @test api(:latency)(pole) == 0
             if format == :vst3
-                @test OI.vst3_params(gain)[1].default_normalized == 0.25
-                @test OI.vst3_param_plain(gain, 0, 0.125) == 0.5
-                @test OI.vst3_param_normalized(gain, 0, 0.5) == 0.125
-                @test OI.vst3_n_restart_requests(gain) == OI.vst3_n_plugin_edits(gain) == 0
+                @test mod.vst3_params(gain)[1].default_normalized == 0.25
+                @test mod.vst3_param_plain(gain, 0, 0.125) == 0.5
+                @test mod.vst3_param_normalized(gain, 0, 0.5) == 0.125
+                @test mod.vst3_n_restart_requests(gain) == mod.vst3_n_plugin_edits(gain) == 0
             else
-                @test OI.lv2_params(gain)[1].symbol == "gain"
-                @test isempty(OI.lv2_atom_ports(gain))
+                @test mod.lv2_params(gain)[1].symbol == "gain"
+                @test isempty(mod.lv2_atom_ports(gain))
             end
-            library = format == :lv2 ? OI.LV2_LIB : OI.VST3_LIB
+            library = mod === AudioPlugins ? api(:lib_path)() : (format == :lv2 ? OI.LV2_LIB : OI.VST3_LIB)
             host = Libdl.dlopen(library)
             try
                 open_default = Libdl.dlsym(host, Symbol(format, "_host_open"))
@@ -221,5 +222,82 @@ for (fmt, constructor, path, id, key, scale) in (
             @test api(:param_value)(effect, 0) == 0.5 / scale
             @test isfinite(api(:out_peak)(effect, output))
         end
+    end
+end
+
+@testset "singleton parameter operators" begin
+    for (format, path, idkey, id, value) in (
+            (:lv2, LV2_PATH, :uri, "urn:audioplugins:test:gain", 0.5),
+            (:vst3, VST3_BUNDLE, :class_id, AudioPlugins.VST3_TEST_GAIN, 0.125),
+        )
+        api(name) = getfield(AudioPlugins, Symbol(format, "_", name))
+        api(:open!)(path; NamedTuple{(idkey,)}((id,))..., block_size = 32)
+        try
+            if format == :lv2
+                @test lv2_n_audio_in() == lv2_n_audio_out() == 1
+            end
+            token = api(:fill!)(ones(32))
+            token = api(:expect)(token, 0)
+            @test isfinite(token)
+            token = api(:set)(token, 0, value)
+            output = api(:process)(token, -1, 0, -1, 0, -1, 0, -1, 0)
+            @test api(:out)(output) == fill(0.5, 32)
+        finally
+            api(:close!)()
+        end
+        if format == :lv2
+            @test lv2_n_audio_in() == lv2_n_audio_out() == 0
+        end
+    end
+end
+
+@testset "closed and invalid instance readers" begin
+    for (format, constructor, path, idkey, id) in (
+            (:lv2, Lv2Instance, LV2_PATH, :uri, "urn:audioplugins:test:gain"),
+            (:vst3, Vst3Instance, VST3_BUNDLE, :class_id, AudioPlugins.VST3_TEST_GAIN),
+        )
+        api(name) = getfield(AudioPlugins, Symbol(format, "_", name))
+        closed = constructor(path; NamedTuple{(idkey,)}((id,))..., block_size = 32)
+        api(:close!)(closed)
+        for instance in (closed, constructor(-1.0))
+            for name in (:block_size, :channels, :n_audio_in, :n_audio_out)
+                @test api(name)(instance) == 0
+            end
+            if format == :lv2
+                @test isempty(api(:atom_ports)(instance))
+            end
+        end
+    end
+end
+
+@testset "LV2 instance MIDI isolation" begin
+    path = lv2_default_path(lv2_midi_test_bundle())
+    uri = "urn:audioplugins:test:notegain"
+    lv2_open!(path; uri, block_size = 32)
+    instance = Lv2Instance(path; uri, block_size = 32)
+    try
+        @test lv2_atom_ports(instance) == [
+            (index = 0, input = true, midi = false, size = 8192),
+            (index = 1, input = true, midi = true, size = 16384),
+            (index = 2, input = false, midi = true, size = 8192),
+        ]
+        singleton_token = 0.0
+        while singleton_token < instance.handle
+            singleton_token = lv2_fill!(ones(32))
+        end
+        @test singleton_token == instance.handle
+        token = lv2_fill!(instance, ones(32))
+        @test AudioPlugins.lv2_in_midi(instance, token, 1, 0, 0xF8) == token
+        @test AudioPlugins.lv2_in_midi(instance, token, 1, 8, 0xC0, 5) == token
+        @test AudioPlugins.lv2_in_midi(instance, token, 1, 16, 0x90, 60, 127) == token
+        @test lv2_midi!(instance, token, 1, 24, 0x80, 60, 0) == token
+        @test AudioPlugins.lv2_in_midi(instance.handle, token, 1, 25, 0xF8, NaN, NaN) == token
+        output = AudioPlugins.lv2_process(instance, token, -1, 0, -1, 0, -1, 0, -1, 0)
+        @test isfinite(output)
+        @test lv2_port_value(instance, 5) == 5
+        @test isfinite(AudioPlugins.lv2_process(singleton_token, -1, 0, -1, 0, -1, 0, -1, 0))
+    finally
+        lv2_close!(instance)
+        lv2_close!()
     end
 end

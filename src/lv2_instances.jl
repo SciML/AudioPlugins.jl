@@ -106,8 +106,10 @@ lv2_plugin_name(instance::Lv2Instance) =
 lv2_is_open(instance::Lv2Instance) =
     ccall((:lv2_host_is_open_for, LV2_LIB), Cdouble, (Cdouble,), instance) > 0.5
 
+_offline_int_or_zero(x::Cdouble) = isnan(x) ? 0 : Int(x)
+
 lv2_block_size(instance::Lv2Instance) =
-    Int(ccall((:lv2_host_block_size_for, LV2_LIB), Cdouble, (Cdouble,), instance))
+    _offline_int_or_zero(ccall((:lv2_host_block_size_for, LV2_LIB), Cdouble, (Cdouble,), instance))
 
 lv2_sample_rate(instance::Lv2Instance) =
     ccall((:lv2_host_sample_rate_for, LV2_LIB), Cdouble, (Cdouble,), instance)
@@ -118,13 +120,23 @@ lv2_n_process(instance::Lv2Instance) =
 lv2_param_count(instance::Lv2Instance) =
     ccall((:lv2_host_n_params_for, LV2_LIB), Clong, (Cdouble,), instance)
 
-"Number of audio input channels declared by the instance."
-lv2_n_audio_in(instance::Lv2Instance) =
-    Int(ccall((:lv2_host_n_audio_in_for, LV2_LIB), Cdouble, (Cdouble,), instance))
+"""
+    lv2_n_audio_in() -> Int
+    lv2_n_audio_in(instance::Lv2Instance) -> Int
 
-"Number of audio output channels declared by the instance."
+Number of audio input channels declared by the open plugin or instance, or `0` when closed.
+"""
+lv2_n_audio_in(instance::Lv2Instance) =
+    _offline_int_or_zero(ccall((:lv2_host_n_audio_in_for, LV2_LIB), Cdouble, (Cdouble,), instance))
+
+"""
+    lv2_n_audio_out() -> Int
+    lv2_n_audio_out(instance::Lv2Instance) -> Int
+
+Number of audio output channels declared by the open plugin or instance, or `0` when closed.
+"""
 lv2_n_audio_out(instance::Lv2Instance) =
-    Int(ccall((:lv2_host_n_audio_out_for, LV2_LIB), Cdouble, (Cdouble,), instance))
+    _offline_int_or_zero(ccall((:lv2_host_n_audio_out_for, LV2_LIB), Cdouble, (Cdouble,), instance))
 
 lv2_latency(instance::Lv2Instance) =
     ccall((:lv2_host_latency_for, LV2_LIB), Cdouble, (Cdouble,), instance)
@@ -197,10 +209,10 @@ lv2_out_sample(instance, dep, i, ch) = ccall(
     instance, dep, i, ch
 )
 
-"Zero-based index of the instance's plugin in its discovery list; `-1` when closed."
+"Zero-based index of the `Lv2Instance` plugin in its discovery list; `-1` when closed."
 lv2_plugin_index(instance::Lv2Instance) = ccall((:lv2_host_open_index_for, LV2_LIB), Clong, (Cdouble,), instance)
 
-lv2_channels(instance::Lv2Instance) = Int(ccall((:lv2_host_channels_for, LV2_LIB), Cdouble, (Cdouble,), instance))
+lv2_channels(instance::Lv2Instance) = _offline_int_or_zero(ccall((:lv2_host_channels_for, LV2_LIB), Cdouble, (Cdouble,), instance))
 
 lv2_plugin_uri(instance::Lv2Instance) = unsafe_string(ccall((:lv2_host_plugin_uri_for, LV2_LIB), Cstring, (Cdouble,), instance))
 
@@ -228,7 +240,7 @@ A mismatched identity or an invalid dependency returns `NaN`.
 lv2_expect(dep, index) = ccall((:lv2_expect, LV2_LIB), Cdouble, (Cdouble, Cdouble), dep, index)
 
 function lv2_atom_ports(instance::Lv2Instance)
-    n = Int(ccall((:lv2_host_n_atom_ports_for, LV2_LIB), Cdouble, (Cdouble,), instance))
+    n = _offline_int_or_zero(ccall((:lv2_host_n_atom_ports_for, LV2_LIB), Cdouble, (Cdouble,), instance))
     return [
         (
             index = Int(ccall((:lv2_host_atom_port_index_for, LV2_LIB), Cdouble, (Cdouble, Cdouble), instance, i)),
@@ -244,6 +256,9 @@ lv2_in_midi(instance, dep, port, frame, b0, b1, b2) = ccall(
     (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, port, frame, b0, b1, b2
 )
+
+lv2_in_midi(instance::Lv2Instance, dep, port, frame, b0, b1 = NaN, b2 = NaN) =
+    lv2_in_midi(instance.handle, dep, port, frame, b0, b1, b2)
 
 function lv2_midi!(
         instance::Lv2Instance, token::Real, port::Integer, frame::Integer, b0::Integer,
