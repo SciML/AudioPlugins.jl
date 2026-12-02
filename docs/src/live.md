@@ -1,11 +1,12 @@
-# Native live hosting
+# Experimental live hosting
 
 The native live engine implements the direction approved in
 [issue #8](https://github.com/SciML/AudioPlugins.jl/issues/8#issuecomment-5956165702).
 It has isolated CLAP, LV2, and VST3 adapters, a timer driver, and native device
-playback/capture for Linux, macOS, and Windows. The default `library` is the
-registered host JLL (`CLAPHost_jll`, `LV2Host_jll`, or `VST3Host_jll`), which
-exports the live ABI; `library` also accepts another live-capable build.
+playback/capture for Linux, macOS, and Windows. The default `library` for this
+experimental API is the registered host JLL (`CLAPHost_jll`, `LV2Host_jll`, or
+`VST3Host_jll`), which exports the live ABI. `library` also accepts another
+live-capable build.
 
 ## Building from source
 
@@ -186,8 +187,16 @@ Linux probes also run address/undefined/thread sanitizers and 32-bit builds.
 Allocation guards check the linked host path; they cannot certify allocations
 inside arbitrary shared-library plugins.
 
-The host JLLs are built from a pinned `AudioPlugins.jl` release by the Yggdrasil
-recipes
+A general live release requires passing CI on the supported targets and physical
+playback and capture checks, including unplug and replug, on each native backend.
+Null-device smoke tests cover the registered artifacts without exercising real
+devices. Pin the Yggdrasil recipes to the full reviewed, merged `AudioPlugins.jl`
+commit. Build and register the host JLLs before raising the compatibility floor
+for a new live ABI.
+
+The recipe template at `contrib/yggdrasil/live-hosts.patch` requires a full
+merged source commit in `AUDIOPLUGINS_LIVE_COMMIT`. The registered host recipes
+are maintained in Yggdrasil for
 [CLAPHost](https://github.com/JuliaPackaging/Yggdrasil/blob/master/C/CLAPHost/build_tarballs.jl),
 [LV2Host](https://github.com/JuliaPackaging/Yggdrasil/blob/master/L/LV2Host/build_tarballs.jl),
 and

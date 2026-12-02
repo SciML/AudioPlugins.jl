@@ -151,7 +151,7 @@ described above overrides it when developing `csrc/clap_host.c` itself.
 The `CLAPInstances` test group compiles the shipped sources directly so CI
 exercises the same ABI the JLL provides.
 
-## Native live hosting
+## Experimental native live hosting
 
 The native live engine supports **CLAP, LV2, and VST3**, with isolated
 sessions, bounded audio/event queues, and native timer or playback/capture
@@ -160,7 +160,9 @@ optional realtime priority. [`docs/src/live.md`](docs/src/live.md) documents
 device selection, lifecycle rules, supported layouts, and limits. The default
 `library` is the registered host JLL (`CLAPHost_jll`, `LV2Host_jll`, or
 `VST3Host_jll`), which exports the live ABI; `library` also accepts another
-live-capable build.
+live-capable build. A general live release requires passing CI on the supported
+targets, physical playback and capture checks for each native backend, and host
+JLLs registered from the reviewed, merged source.
 
 ## Plugin collections
 

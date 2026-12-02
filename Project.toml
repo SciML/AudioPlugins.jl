@@ -24,6 +24,7 @@ CLAPHost_jll = "1.8.2"
 JuliaC = "0.3"
 LV2Host_jll = "1.8.2"
 Libdl = "1"
+Lilv_jll = "0.28"
 SafeTestsets = "0.1"
 SciMLTesting = "2.13"
 Scratch = "1"
@@ -36,10 +37,11 @@ lv2_jll = "1.18"
 
 [extras]
 JuliaC = "acedd4c2-ced6-4a15-accc-2607eb759ba2"
+Lilv_jll = "68dbe03e-0d20-5e7f-a813-0478777dab27"
 SafeTestsets = "1bc83da4-3b8d-516f-aca4-4fe02f6d838f"
 SciMLTesting = "09d9d899-5365-40a9-917a-5f67fddea283"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 vst3sdk_jll = "5fb43a78-d80e-51e2-8ddb-474e9b1a8821"
 
 [targets]
-test = ["JuliaC", "SafeTestsets", "SciMLTesting", "Test", "vst3sdk_jll"]
+test = ["JuliaC", "Lilv_jll", "SafeTestsets", "SciMLTesting", "Test", "vst3sdk_jll"]

@@ -1,15 +1,15 @@
+import Lilv_jll
 using vst3sdk_jll
 function build_offline(dir; root = dirname(@__DIR__))
     mkpath(dir)
-    lilv = AudioPlugins.LV2Host_jll.Lilv_jll
     sdk = joinpath(vst3sdk_jll.artifact_dir, "include", "vst3sdk")
     sdklib = joinpath(vst3sdk_jll.artifact_dir, "lib", "vst3sdk")
     cc, cxx = AudioPlugins._c_compiler(), AudioPlugins._cxx_compiler()
     arch = AudioPlugins._c_arch_flags()
     lv2 = joinpath(dir, "liblv2_host." * Libdl.dlext)
     run(`$cc $arch -std=gnu99 -O2 -fPIC -shared -Wall -Wextra -I$root/csrc/vendor
-         -I$(joinpath(lilv.artifact_dir, "include", "lilv-0"))
-         $root/csrc/lv2_host.c $(lilv.liblilv_path) -lm -o $lv2`)
+         -I$(joinpath(Lilv_jll.artifact_dir, "include", "lilv-0"))
+         $root/csrc/lv2_host.c $(Lilv_jll.liblilv_path) -lm -o $lv2`)
     hosting = joinpath(sdk, "public.sdk", "source", "vst", "hosting")
     platform = if Sys.iswindows()
         ["-lole32", "-luuid", "-luser32", "-lwinmm", "-lshlwapi", "-lshell32", "-static-libstdc++", "-static-libgcc"]

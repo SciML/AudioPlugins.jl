@@ -46,7 +46,7 @@ clap_last_error
 [`clap_scan_isolated`](@ref), and [`clap_process!`](@ref) are documented
 in [Isolated CLAP hosting](@ref).
 
-## Native live hosting
+## Experimental native live hosting
 
 ```@docs
 LiveSession

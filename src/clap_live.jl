@@ -65,7 +65,7 @@ const _LiveFunctions = NamedTuple{_LIVE_SYMBOLS, NTuple{8, Ptr{Cvoid}}}
 """
     ClapLiveSession
 
-A native live audio-plugin session, created by [`open_live`](@ref).
+An experimental native audio-plugin session, created by [`open_live`](@ref).
 Owns its plugin and library independently of the offline host. Control and
 queue calls must stay on Julia thread 1. Stop and close explicitly, preferably
 with the `open_live` do-block: there is deliberately no finalizer that might
