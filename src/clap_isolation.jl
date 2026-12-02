@@ -58,6 +58,9 @@ Failure of an isolated CLAP operation. `operation` is one of `:start`, `:scan`,
 `:ipc_error`, or `:host_error`. `exit_code` and `signal` report the worker's
 exit code or terminating signal when available. `detail` carries the host or
 transport diagnostic when available.
+
+If an operation and its cleanup both fail, a `CompositeException` carries
+the operation error first and the cleanup error second.
 """
 struct IsolatedClapError <: Exception
     operation::Symbol
@@ -150,6 +153,16 @@ function _dispose_isolation(build, native)
     return nothing
 end
 
+function _cleanup_isolation(cleanup, failure::Union{Nothing, Some})
+    try
+        cleanup()
+    catch err
+        failure === nothing && rethrow()
+        throw(CompositeException(Any[something(failure), err]))
+    end
+    return nothing
+end
+
 function _scan_isolation_descriptors(descriptors, count)
     result = NamedTuple{(:id, :name), Tuple{String, String}}[]
     ids = Set{String}()
@@ -187,6 +200,7 @@ function clap_scan_isolated(path::AbstractString; timeout::Real = 5)
     build = _clap_isolation_build()
     scan = Libdl.dlsym(build.library, :clap_isolation_scan)
     native = _start_isolation(build, bundle, "")
+    failure = nothing
     try
         result = ccall(
             scan, Cint, (Ptr{Cvoid}, Cint, Ptr{UInt8}, Ref{_ClapIsolationStatus}, Ptr{UInt8}),
@@ -196,8 +210,13 @@ function clap_scan_isolated(path::AbstractString; timeout::Real = 5)
         count > 0 || throw(IsolatedClapError(:scan, :ipc_error, nothing, nothing, "empty scan reply"))
         _close_isolation(build, native, deadline)
         return _scan_isolation_descriptors(descriptors, count)
+    catch err
+        failure = Some(err)
+        rethrow()
     finally
-        _dispose_isolation(build, native)
+        _cleanup_isolation(failure) do
+            _dispose_isolation(build, native)
+        end
     end
 end
 
@@ -284,8 +303,10 @@ function IsolatedClapInstance(
         end
         instance = IsolatedClapInstance(build, ReentrantLock(), native, deadline, frames * host_channels, param_ids)
         return finalizer(_finalize_isolation, instance)
-    catch
-        _dispose_isolation(build, native)
+    catch err
+        _cleanup_isolation(Some(err)) do
+            _dispose_isolation(build, native)
+        end
         rethrow()
     end
 end
@@ -295,10 +316,8 @@ function IsolatedClapInstance(f::Function, path::AbstractString; kwargs...)
     value = try
         f(instance)
     catch err
-        try
+        _cleanup_isolation(Some(err)) do
             clap_close!(instance)
-        catch cleanup
-            throw(CompositeException(Any[err, cleanup]))
         end
         rethrow()
     end
@@ -378,8 +397,10 @@ function clap_process!(instance::IsolatedClapInstance, samples::AbstractVector{<
             )
             _check_isolation_result(result, :process, status[], bytes)
             return output
-        catch
-            _discard_isolation!(instance)
+        catch err
+            _cleanup_isolation(Some(err)) do
+                _discard_isolation!(instance)
+            end
             rethrow()
         end
     end
