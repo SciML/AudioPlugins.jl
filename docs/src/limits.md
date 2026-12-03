@@ -10,7 +10,7 @@ plugin that segfaults can take the Julia process down with it.
 
 [Isolated CLAP hosting](@ref), [Isolated LV2 hosting](@ref), and
 [Isolated VST3 hosting](@ref) provide opt-in crash containment for offline
-Julia calls on x86_64 Linux. The workers run with the caller's privileges
+Julia calls on x86_64 Linux and Windows. The workers run with the caller's privileges
 and lose their plugin state on failure. Isolation on other platforms and
 for the native generated-graph ABI remains open.
 

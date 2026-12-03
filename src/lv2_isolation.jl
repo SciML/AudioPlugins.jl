@@ -42,8 +42,8 @@ deadline in seconds. A worker or host failure discards state and throws
 closes the instance on return or exception. Otherwise call [`lv2_close!`](@ref)
 from a `finally` block.
 
-Uses the registered LV2 host library and the same platform, compiler, and
-direct-worker cleanup requirements as [`IsolatedClapInstance`](@ref).
+Uses the registered LV2 host library and the same Linux and Windows
+requirements as [`IsolatedClapInstance`](@ref).
 """
 mutable struct IsolatedLv2Instance <: _IsolatedInstance
     const build::_ClapIsolationBuild
@@ -59,7 +59,8 @@ _isolation_format(::IsolatedLv2Instance) = "LV2"
 
 function _isolation_lv2_path(path)
     entries = split(path, LV2_PATH_SEP)
-    relative(entry) = !isempty(entry) && !isabspath(entry) && !occursin(r"^(?:~(?:/|$)|\$[A-Z0-9_])", entry)
+    expansion = Sys.iswindows() ? r"^%[^%]+%" : r"^(?:~(?:/|$)|\$[A-Z0-9_])"
+    relative(entry) = !isempty(entry) && !isabspath(entry) && !occursin(expansion, entry)
     any(relative, entries) || return path
     directory = pwd()
     resolved = map(entries) do entry
