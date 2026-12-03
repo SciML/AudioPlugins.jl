@@ -174,6 +174,12 @@ is reverted on exit. No CPU-affinity or hard-deadline guarantee is made.
 Plugins must tolerate unsupported optional host features and provide realtime-safe
 processing. Plugins embedding a Julia runtime are unsuitable for this path.
 
+## Hardware validation
+
+Run `contrib/live-device-validation/probe.jl` from a repository checkout to
+enumerate devices, check live playback and capture, and observe device loss.
+The accompanying README describes the reconnect check and the results to record.
+
 ## Validation and release sequence
 
 `Live` builds all adapters from source and exercises arithmetic, delay, latency,

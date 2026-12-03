@@ -1,5 +1,6 @@
 using Test, AudioPlugins, Libdl
 include("build_live.jl")
+include("../contrib/live-device-validation/probe.jl")
 function await_output(s, out)
     for _ in 1:2000
         metadata = try_read!(s, out)
@@ -12,6 +13,18 @@ end
     for format in (:clap, :lv2, :vst3)
         @test live_available(; format)
     end
+end
+@testset "live device validation probe" begin
+    bundle = clap_test_bundle()
+    options = (; backend = :null, channels = 2, playback_device = 0, duration = 0.25)
+    report = LiveDeviceValidation.probe_device(bundle, "ap.gain"; options...)
+    @test report["null_backend"]
+    @test report["mode"] == "playback"
+    @test report["tagged_blocks"] >= 8
+    @test 0 < report["output_peak"] <= 0.025f0
+    @test_throws ArgumentError LiveDeviceValidation.probe_device(bundle, "ap.gain"; options..., capture_device = 0)
+    @test_throws ArgumentError LiveDeviceValidation.probe_device(bundle, "ap.gain"; options..., disconnect = true)
+    @test_throws ArgumentError LiveDeviceValidation.probe_device(bundle, "ap.gain"; options..., duration = Inf)
 end
 @testset "live formats and devices" begin
     mktempdir() do dir
