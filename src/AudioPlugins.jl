@@ -36,6 +36,7 @@ include("clap_isolation.jl")
 include("clap_live.jl")
 include("lv2_io.jl")
 include("lv2_instances.jl")
+include("lv2_isolation.jl")
 include("vst3_io.jl")
 include("vst3_instances.jl")
 include("bundles.jl")
@@ -48,6 +49,7 @@ include("lv2_export.jl")
 function __init__()
     empty!(BUNDLE_REGISTRY)
     _ISOLATION_BUILD[] = nothing
+    _LV2_ISOLATION_BUILD[] = nothing
     return nothing
 end
 

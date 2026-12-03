@@ -1,14 +1,7 @@
-#include "clap_isolation.h"
+#include "isolation_worker.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 static long scan(struct isolation_buffers *audio, const char *path) {
     long count = clap_host_scan(path);
@@ -52,39 +45,6 @@ static int process_block(struct isolation_buffers *audio, const struct request *
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) return EXIT_FAILURE;
-    int control = CLAP_ISOLATION_CONTROL_FD;
-    int memory = CLAP_ISOLATION_MEMORY_FD;
-    struct isolation_buffers *audio = mmap(NULL, sizeof *audio, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0);
-    close(memory);
-    if (audio == MAP_FAILED || fcntl(control, F_SETFD, FD_CLOEXEC) < 0) return EXIT_FAILURE;
-
-    for (;;) {
-        struct request request;
-        ssize_t received = recv(control, &request, sizeof request, MSG_TRUNC);
-        if (received < 0 && errno == EINTR) continue;
-        if (received != sizeof request) return EXIT_FAILURE;
-
-        int64_t value;
-        switch (request.operation) {
-        case SCAN:
-            value = scan(audio, argv[1]);
-            break;
-        case OPEN:
-            value = open_plugin(audio, &request, argv[1], argv[2]);
-            break;
-        case PROCESS:
-            value = process_block(audio, &request);
-            break;
-        case CLOSE:
-            clap_host_close();
-            value = 0;
-            break;
-        default:
-            return EXIT_FAILURE;
-        }
-        if (value < 0) snprintf(audio->error, sizeof audio->error, "%s", clap_host_last_error());
-        if (send(control, &value, sizeof value, MSG_NOSIGNAL) != sizeof value) return EXIT_FAILURE;
-        if (request.operation == CLOSE) return EXIT_SUCCESS;
-    }
+    const struct isolation_host host = { scan, open_plugin, process_block, clap_host_close, clap_host_last_error };
+    return isolation_worker_main(argc, argv, &host);
 }

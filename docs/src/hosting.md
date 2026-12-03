@@ -525,6 +525,33 @@ clap_scan_isolated
 clap_process!
 ```
 
+## Isolated LV2 hosting
+
+Use [`IsolatedLv2Instance`](@ref) to initialize and process one offline LV2
+plugin in a dedicated worker. It accepts the same search path and plugin URI
+as [`lv2_open!`](@ref). The worker links the registered LV2 host library.
+
+```julia
+using AudioPlugins
+
+path = lv2_default_path(lv2_test_bundle())
+output = IsolatedLv2Instance(path; uri = "urn:audioplugins:test:gain", block_size = 4) do gain
+    lv2_process!(gain, [0.5, -1.0, 0.25, 0.75]; params = (0 => 0.5,))
+end
+# [0.25, -0.5, 0.125, 0.375]
+```
+
+The worker supports audio and control-input parameters. Commands accept the
+same block and channel limits and use the same deadlines, platform requirements,
+and cleanup as [Isolated CLAP hosting](@ref). A worker exit or hang fails the
+operation with [`IsolatedLv2Error`](@ref). Open a fresh instance to retry.
+
+```@docs
+IsolatedLv2Instance
+IsolatedLv2Error
+lv2_process!
+```
+
 ## Several CLAP effects at once
 
 `ClapInstance` opens an independent effect. Pass it first to the CLAP readers,

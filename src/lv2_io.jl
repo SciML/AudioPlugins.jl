@@ -221,7 +221,13 @@ function lv2_open!(
     return nothing
 end
 
-"Deactivate, free and unload. Safe when nothing is open."
+"""
+    lv2_close!()
+    lv2_close!(instance::IsolatedLv2Instance)
+
+Deactivate, free and unload the default host or the selected isolated
+instance. Safe when the host or instance is closed.
+"""
 function lv2_close!()
     ccall((:lv2_host_close, LV2_LIB), Cvoid, ())
     return nothing
@@ -253,9 +259,11 @@ lv2_plugin_uri() = unsafe_string(ccall((:lv2_host_plugin_uri, LV2_LIB), Cstring,
 
 """
     lv2_is_open() -> Bool
+    lv2_is_open(instance::IsolatedLv2Instance) -> Bool
 
 Whether a plugin is currently open. A failed [`lv2_open!`](@ref) leaves this
-`false`: there is no half-open state.
+`false`. An isolated instance reports `true` until it closes or a command
+reports a failure.
 """
 lv2_is_open() = ccall((:lv2_host_is_open, LV2_LIB), Cdouble, ()) > 0.5
 
