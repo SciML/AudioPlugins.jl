@@ -5,6 +5,9 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 static bool fault_is(const char *stage) {
     const char *fault = getenv("AP_CLAP_TEST_FAULT");
@@ -37,7 +40,16 @@ static bool fault_plugin_init(const clap_plugin_t *plugin) {
 static clap_process_status fault_process(const clap_plugin_t *plugin, const clap_process_t *process) {
     trigger_fault("processing");
     trigger_fault("hang");
-    if (fault_is("processing-signal")) raise(SIGSEGV);
+    if (fault_is("processing-signal")) {
+#ifdef __linux__
+        /* Keep the deliberate fault independent of the system core-dump helper. */
+        if (prctl(PR_SET_DUMPABLE, 0L, 0L, 0L, 0L) != 0) {
+            perror("prctl(PR_SET_DUMPABLE)");
+            _Exit(89);
+        }
+#endif
+        raise(SIGSEGV);
+    }
     if (fault_is("processing-second") && process->steady_time > 0) _Exit(86);
     if (fault_is("process-error")) return CLAP_PROCESS_ERROR;
     if (fault_is("process-error-second") && process->steady_time == 4) return CLAP_PROCESS_ERROR;
