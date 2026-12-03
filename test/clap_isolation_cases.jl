@@ -116,12 +116,12 @@ end
             @sync begin
                 params = (
                     begin
-                            observer = @async clap_is_open(host)
-                            timedwait(() -> istaskdone(observer), 5) == :ok ||
+                        observer = @async clap_is_open(host)
+                        timedwait(() -> istaskdone(observer), 5) == :ok ||
                             error("clap_is_open did not finish during parameter iteration")
-                            @test fetch(observer)
-                            0 => gain
-                        end for gain in (0.5,)
+                        @test fetch(observer)
+                        0 => gain
+                    end for gain in (0.5,)
                 )
                 @test clap_process!(host, INPUT; params) == INPUT .* 0.5
             end
