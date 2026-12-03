@@ -1,4 +1,13 @@
+function macos_children(pid)
+    children = zeros(Cint, 64)
+    nchildren = ccall(:proc_listchildpids, Cint, (Cint, Ptr{Cint}, Cint), pid, children, sizeof(children))
+    return children[1:nchildren]
+end
+
 function resources()
+    if Sys.isapple()
+        return (; descriptors = length(readdir("/dev/fd")), children = macos_children(getpid()))
+    end
     descriptors = length(readdir("/proc/self/fd"))
     mappings = count(contains("/memfd:clap-isolation"), readlines("/proc/self/maps"))
     parent = "PPid:\t$(getpid())"

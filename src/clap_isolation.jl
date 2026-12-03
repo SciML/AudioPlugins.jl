@@ -16,15 +16,13 @@ end
 const _ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
 const _ISOLATION_BUILD_LOCK = ReentrantLock()
 
-function _require_isolation_platform(format = "CLAP")
-    Sys.islinux() && Sys.ARCH in (:x86_64, :aarch64) && endswith(Sys.MACHINE, "-gnu") ||
-        throw(ArgumentError("$format isolation requires x86_64 or AArch64 Linux with glibc"))
-    return nothing
-end
+_graph_isolation_supported() = Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu")
 
-function _require_graph_isolation_platform(format)
-    Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu") ||
-        throw(ArgumentError("$format graph isolation requires x86_64 Linux with glibc"))
+_isolation_supported() =
+    Sys.ARCH in (:x86_64, :aarch64) && (Sys.isapple() || (Sys.islinux() && endswith(Sys.MACHINE, "-gnu")))
+
+function _require_isolation_platform(format = "CLAP")
+    _isolation_supported() || throw(ArgumentError("$format isolation requires x86_64 or AArch64 with macOS or glibc Linux"))
     return nothing
 end
 
@@ -39,14 +37,16 @@ function _isolation_build(cache, format, scratch, sources, options; library_path
             source = dirname(CLAP_SRC)
             name = lowercase(format)
             worker = joinpath(dir, "$name-isolation-worker")
-            client = joinpath(dir, "lib$(name)_isolation.so")
-            flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra"]
+            client = joinpath(dir, "lib$(name)_isolation.$(Libdl.dlext)")
+            arch = Sys.isapple() ? ["-arch", Sys.ARCH === :aarch64 ? "arm64" : "x86_64"] : String[]
+            flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra", arch...]
+            shared = Sys.isapple() ? ["-dynamiclib", "-Wl,-undefined,error"] : ["-shared", "-Wl,-z,defs"]
             _run_build(
                 `$compiler $flags -o $worker $(joinpath(source, "$(name)_isolation_worker.c")) $sources $options`,
                 "$format isolation worker"
             )
             _run_build(
-                `$compiler $flags -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $client $(joinpath(source, "clap_isolation_client.c"))`,
+                `$compiler $flags -fPIC -fvisibility=hidden $shared -o $client $(joinpath(source, "clap_isolation_client.c"))`,
                 "$format isolation client"
             )
             executable = library_path === nothing ? worker : _isolation_launcher(worker, library_path)
@@ -79,12 +79,21 @@ function _isolation_jll_link(library, library_path)
 end
 
 function _isolation_jll_build(cache, format, scratch, library, library_path)
+    if Sys.isapple()
+        paths = unique([dirname(library); split(library_path, ':'; keepempty = false)])
+        options = [library]
+        for path in paths
+            append!(options, ["-Xlinker", "-rpath", "-Xlinker", path])
+        end
+        return _isolation_build(cache, format, scratch, String[], options)
+    end
     options, search_path = _isolation_jll_link(library, library_path)
     return _isolation_build(cache, format, scratch, String[], options; library_path = search_path)
 end
 
 _clap_isolation_build() = _isolation_build(
-    _ISOLATION_BUILD, "CLAP", "clap_isolation", [CLAP_SRC], ["-DCLAP_ISOLATED_WORKER", "-ldl", "-lm"]
+    _ISOLATION_BUILD, "CLAP", "clap_isolation", [CLAP_SRC],
+    Sys.isapple() ? ["-DCLAP_ISOLATED_WORKER"] : ["-DCLAP_ISOLATED_WORKER", "-ldl", "-lm"]
 )
 
 """
@@ -98,7 +107,7 @@ or link a standalone C graph to it. Open an isolated handle with
 from this library. The `clap_*_for` operators and `clap_host_close_instance`
 use the returned handle.
 
-Requires x86_64 Linux and the toolchain described by
+Requires x86_64 Linux and the Linux toolchain described by
 [`IsolatedClapInstance`](@ref). Graph processing is offline and blocks
 until the worker's reply or deadline.
 """
@@ -108,6 +117,11 @@ function build_clap_graph_isolation!(directory::AbstractString)
         directory, "CLAP", CLAP_SRC, ["-DCLAP_ISOLATED_WORKER", CLAP_SRC, "-ldl", "-lm"],
         ["-DCLAP_GRAPH_ISOLATION", "-ldl", "-lm"]
     )
+end
+
+function _require_graph_isolation_platform(format)
+    _graph_isolation_supported() || throw(ArgumentError("$format graph isolation requires x86_64 Linux with glibc"))
+    return nothing
 end
 
 function _build_graph_isolation!(directory, format, host, worker_options, host_options; worker_library_path = nothing)
@@ -339,12 +353,12 @@ deadline in seconds, rounded up to a millisecond. A worker exit, command
 timeout, or processing failure discards state and throws
 [`IsolatedClapError`](@ref). Open a new instance to retry.
 
-Requires x86_64 or AArch64 Linux with kernel 5.3 or newer, pidfds, glibc 2.34 or newer,
-and a GCC- or Clang-compatible C compiler targeting that system. The first
-opt-in call in each Julia process builds and loads the worker and client
-from the shipped sources in Scratch. Workers run with the caller's privileges.
-Timeout cleanup signals the direct worker through its pidfd and assumes
-the kernel can terminate it. Leave child reaping to the isolation client.
+Supports Apple silicon and Intel macOS with Clang, and x86_64 and AArch64 Linux
+with kernel 5.3 or newer, pidfds, glibc 2.34 or newer, and GCC or Clang. The first
+opt-in call in each Julia process builds and loads the worker and client from
+the shipped sources in Scratch. Workers run with the caller's privileges.
+Timeout cleanup manages the direct worker and assumes the kernel can terminate
+it. Leave child reaping to the isolation client.
 """
 mutable struct IsolatedClapInstance <: _IsolatedInstance
     const build::_ClapIsolationBuild

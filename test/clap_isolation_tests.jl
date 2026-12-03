@@ -1,22 +1,18 @@
 using AudioPlugins, Test
+include("isolation_test_utils.jl")
 
 @testset "Offline CLAP isolation" begin
-    if Sys.islinux() && Sys.ARCH in (:x86_64, :aarch64) && endswith(Sys.MACHINE, "-gnu")
-        project = dirname(Base.active_project())
-        files = ["clap_isolation_cases.jl", "clap_isolation_reentrant.jl"]
-        if Sys.ARCH === :x86_64
-            push!(files, "clap_graph_isolation_cases.jl")
-        else
-            @test_throws ArgumentError build_clap_graph_isolation!(@__DIR__)
-        end
-        for file in files
-            cases = joinpath(@__DIR__, file)
-            command = `bash -c 'ulimit -c 0 && exec "$@"' _ timeout --verbose --signal=KILL 90s $(Base.julia_cmd()) --project=$project --threads=2 $cases`
-            @test success(run(ignorestatus(command)))
+    if AudioPlugins._isolation_supported()
+        for file in ("clap_isolation_cases.jl", "clap_isolation_reentrant.jl")
+            @test run_isolation_case(file)
         end
     else
         @test_throws ArgumentError clap_scan_isolated("bundle.clap")
         @test_throws ArgumentError IsolatedClapInstance("bundle.clap")
-        @test_throws ArgumentError build_clap_graph_isolation!(@__DIR__)
+    end
+    if AudioPlugins._graph_isolation_supported()
+        @test run_isolation_case("clap_graph_isolation_cases.jl")
+    else
+        @test_throws ArgumentError("CLAP graph isolation requires x86_64 Linux with glibc") build_clap_graph_isolation!(@__DIR__)
     end
 end

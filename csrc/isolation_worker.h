@@ -2,6 +2,7 @@
 #define AUDIOPLUGINS_ISOLATION_WORKER_H
 
 #include "clap_isolation.h"
+#include "isolation_socket.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -10,6 +11,10 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include "isolation_monitor_macos.h"
+#endif
 
 struct isolation_host {
     long (*scan)(struct isolation_buffers *, const char *);
@@ -21,7 +26,12 @@ struct isolation_host {
 };
 
 static int isolation_worker_main(int argc, char **argv, const struct isolation_host *host) {
+#ifdef __APPLE__
+    if (argc == 4) return isolation_monitor(argv);
+    if (argc != 5 || start_worker_watchdog(isolation_pid(argv[3]), isolation_pid(argv[4])) != 0) return EXIT_FAILURE;
+#else
     if (argc != 3) return EXIT_FAILURE;
+#endif
     int control = CLAP_ISOLATION_CONTROL_FD;
     int memory = CLAP_ISOLATION_MEMORY_FD;
     struct isolation_buffers *audio = mmap(NULL, sizeof *audio, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0);
@@ -30,7 +40,7 @@ static int isolation_worker_main(int argc, char **argv, const struct isolation_h
 
     for (;;) {
         struct request request;
-        ssize_t received = recv(control, &request, sizeof request, MSG_TRUNC);
+        ssize_t received = isolation_receive(control, &request, sizeof request, 0);
         if (received < 0 && errno == EINTR) continue;
         if (received != sizeof request) return EXIT_FAILURE;
 
@@ -56,7 +66,7 @@ static int isolation_worker_main(int argc, char **argv, const struct isolation_h
             break;
         }
         if (value < 0) snprintf(audio->error, sizeof audio->error, "%s", host->last_error());
-        if (send(control, &value, sizeof value, MSG_NOSIGNAL) != sizeof value) return EXIT_FAILURE;
+        if (send(control, &value, sizeof value, ISOLATION_NO_SIGNAL) != sizeof value) return EXIT_FAILURE;
         if (request.operation == CLOSE) return EXIT_SUCCESS;
     }
 }

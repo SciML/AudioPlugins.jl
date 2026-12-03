@@ -495,28 +495,35 @@ at a block boundary. Repeating an unchanged value sends no event. Each
 instance keeps the plugin state between blocks. Use the do-block form or call
 [`clap_close!`](@ref) in `finally`.
 
-This offline Julia API supports x86_64 and AArch64 Linux, kernel 5.3 or newer with
-working pidfds, glibc 2.34 or newer, and a GCC- or Clang-compatible C11
-compiler targeting that system. It builds the shipped C worker and client
-once per Julia process on first use in an executable Scratch directory.
-The Julia caller and worker exchange audio through an anonymous shared
-mapping. Plugin stdout and stderr use the caller's standard streams.
+This offline Julia API supports Apple silicon and Intel macOS with Clang.
+On x86_64 and AArch64 Linux, it requires kernel 5.3 or newer, working pidfds,
+glibc 2.34 or newer, and GCC or Clang. It builds the shipped C worker and client
+once per Julia process on first use in an executable Scratch directory. The
+Julia caller and worker exchange audio through a shared mapping. Plugin stdout
+and stderr use the caller's standard streams.
 
 Each command has its own deadline. A worker exit, timeout, or host failure
 is reported as an [`IsolatedClapError`](@ref) with the command and any
 observed exit status or signal. A failed processing session discards plugin
-state and in-flight output. Start a new instance to retry. Cleanup manages
-the direct worker through its pidfd and assumes the kernel can terminate it.
-If signal delivery fails, the client releases the parent IPC, makes a
-nonblocking attempt to reap the child, and reports an IPC error. The worker
-can still be alive in that case. Leave child reaping to the isolation
-client. If another reaper collects a worker, its exit status can be
-unavailable, and a fast startup exit can fail during launch. Plugin-created
-processes have their own lifetimes.
+state and in-flight output. Start a new instance to retry. Linux manages the
+direct worker through its pidfd. On macOS, a dedicated monitor owns and reaps
+the worker and reports its exit status over a private socket. The worker can
+terminate itself when it loses contact with the monitor or caller. The macOS
+client waits up to one additional second for cleanup and reports monitor
+failures as IPC errors. It uses the monitor's audit token to terminate a
+stalled monitor when the operating system grants access to the token. If
+the token is unavailable or signalling fails, the monitor can remain alive
+until it exits and the deferred reaper can collect it. If the reaper cannot
+start, the IPC error reports that failure and the monitor can remain unreaped
+until the Julia process exits. Cleanup assumes the kernel can terminate the
+direct worker. Leave child reaping to the isolation client. On Linux, failed
+termination can leave the worker alive. An external reaper can make its
+status unavailable or retire a fast-exiting worker during launch.
+Plugin-created processes have their own lifetimes.
 
 The worker runs with the caller's privileges and uses the same machine and
 filesystem. Isolation provides crash containment for offline CLAP on the
-supported platform. Live audio and generated graphs use their own host APIs.
+supported platforms. Live audio and generated graphs use their own host APIs.
 
 ```@docs
 IsolatedClapInstance
@@ -602,8 +609,8 @@ lv2_process!
 ## Isolated LV2 in generated graphs
 
 [`build_lv2_graph_isolation!`](@ref) builds the host library and a companion
-worker for offline audio and control processing on x86_64 Linux. Bind the
-graph's named `lv2_*_for` symbols to the returned library. At setup, call
+worker for offline audio and control processing. Bind the graph's named
+`lv2_*_for` symbols to the returned library. At setup, call
 `lv2_host_open_isolated_instance(worker, search_path, uri, rate, frames, channels, timeout_ms)`
 from the library and pass the returned handle to the scalar operators. The
 same library also accepts ordinary handles from `lv2_host_open_instance`.

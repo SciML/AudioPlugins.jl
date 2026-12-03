@@ -63,7 +63,7 @@ end
         relative_path = lv2_default_path(joinpath(relpath(alias), ".."))
         loader_path = joinpath(dir, "plugin's libraries")
         withenv(
-            "LD_LIBRARY_PATH" => loader_path, "AP_LV2_TEST_REQUIRE_PATH" => ":" * loader_path,
+            "LD_LIBRARY_PATH" => loader_path, "AP_LV2_TEST_REQUIRE_PATH" => (Sys.islinux() ? ":" * loader_path : nothing),
             "AP_LV2_TEST_PATH" => dir, "HOME" => dir, "LV2_PATH" => path
         ) do
             for search_path in (relative_path, lv2_default_path(raw"$AP_LV2_TEST_PATH"), lv2_default_path("~"), "")
@@ -108,8 +108,6 @@ end
     end
 end
 
-if Sys.ARCH === :x86_64
+if AudioPlugins._graph_isolation_supported()
     include("lv2_graph_isolation_cases.jl")
-else
-    @test_throws ArgumentError build_lv2_graph_isolation!(@__DIR__)
 end
