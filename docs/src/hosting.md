@@ -495,20 +495,22 @@ at a block boundary. Repeating an unchanged value sends no event. Each
 instance keeps the plugin state between blocks. Use the do-block form or call
 [`clap_close!`](@ref) in `finally`.
 
-This offline Julia API supports x86_64 Linux, kernel 5.3 or newer with
-working pidfds, glibc 2.34 or newer, and a GCC- or Clang-compatible C11
-compiler targeting that system. It builds the shipped C worker and client
+This offline Julia API supports x86_64 Linux and Windows. Linux needs
+kernel 5.3 or newer with working pidfds, glibc 2.34 or newer, and a GCC- or
+Clang-compatible C11 compiler. Windows needs Windows 10 or later and a
+MinGW-compatible compiler. The API builds the shipped C worker and client
 once per Julia process on first use in an executable Scratch directory.
-The Julia caller and worker exchange audio through an anonymous shared
-mapping. Plugin stdout and stderr use the caller's standard streams.
+The Julia caller and worker exchange audio through a shared mapping.
+On Linux, plugin stdout and stderr use the caller's standard streams.
 
 Each command has its own deadline. A worker exit, timeout, or host failure
 is reported as an [`IsolatedClapError`](@ref) with the command and any
 observed exit status or signal. A failed processing session discards plugin
-state and in-flight output. Start a new instance to retry. Cleanup manages
-the direct worker through its pidfd and assumes the kernel can terminate it.
-If signal delivery fails, the client releases the parent IPC, makes a
-nonblocking attempt to reap the child, and reports an IPC error. The worker
+state and in-flight output. Start a new instance to retry. On Linux, cleanup
+manages the direct worker through its pidfd. If signal delivery fails, the
+client releases the parent IPC, makes a nonblocking attempt to reap the
+child, and reports an IPC error. On Windows, the worker belongs to a job object
+and the client observes exit through the worker's process handle. The worker
 can still be alive in that case. Leave child reaping to the isolation
 client. If another reaper collects a worker, its exit status can be
 unavailable, and a fast startup exit can fail during launch. Plugin-created
@@ -542,9 +544,10 @@ end
 ```
 
 The worker supports audio and control-input parameters. Commands accept the
-same block and channel limits and use the same deadlines, platform requirements,
-and cleanup as [Isolated CLAP hosting](@ref). A worker exit or hang fails the
-operation with [`IsolatedLv2Error`](@ref). Open a fresh instance to retry.
+same block and channel limits and deadlines as [Isolated CLAP hosting](@ref).
+LV2 isolation requires x86_64 Linux with glibc 2.34 or newer and kernel 5.3 or
+newer with pidfds. A worker exit or hang fails the operation with
+[`IsolatedLv2Error`](@ref). Open a fresh instance to retry.
 
 ```@docs
 IsolatedLv2Instance

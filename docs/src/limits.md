@@ -8,11 +8,11 @@ patch release. Each is tracked as an issue.
 The default host loads third-party binary code into the Julia process. A
 plugin that segfaults can take the Julia process down with it.
 
-[Isolated CLAP hosting](@ref) and [Isolated LV2 hosting](@ref) provide
-opt-in crash containment for offline Julia calls on x86_64 Linux. The
-workers run with the caller's privileges and lose their plugin state on
-failure. Isolation for VST3, other platforms, and the native generated-graph
-ABI remains open.
+[Isolated CLAP hosting](@ref) provides opt-in crash containment for offline
+Julia calls on x86_64 Linux and Windows. [Isolated LV2 hosting](@ref)
+supports x86_64 Linux. Workers run with the caller's privileges and lose
+their plugin state on failure. Isolation for VST3, additional platforms,
+and the native generated-graph ABI remains open.
 
 Tracked as [issue #7](https://github.com/SciML/AudioPlugins.jl/issues/7).
 

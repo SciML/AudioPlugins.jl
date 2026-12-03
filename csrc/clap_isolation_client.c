@@ -2,13 +2,17 @@
 #include "clap_isolation.h"
 
 #include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include "isolation_windows_client.h"
+#else
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -169,21 +173,47 @@ struct result exchange(struct worker *worker, struct request request, int timeou
     if (result.outcome == REPLY && result.wait_status > 0) result.outcome = WORKER_EXIT;
     return result;
 }
+#endif
+
+static int worker_active(const struct worker *worker) {
+    return worker->audio != NULL;
+}
+
+static void describe_error(char *message, const char *operation, int code) {
+#ifdef _WIN32
+    snprintf(message, CLAP_ISOLATION_ERROR_BYTES, "%s (Windows error %u)", operation, (unsigned int)code);
+#else
+    snprintf(message, CLAP_ISOLATION_ERROR_BYTES, "%s: %s", operation, strerror(code));
+#endif
+}
 
 static int command(struct worker *worker, struct request request, int timeout_ms, int maximum,
                    struct isolation_status *status, char *error) {
     struct result result = exchange(worker, request, timeout_ms);
     *status = (struct isolation_status){ .outcome = result.outcome, .exit_code = -1 };
     error[0] = '\0';
+#ifdef _WIN32
+    status->exit_code = result.exit_code;
+#else
     if (result.wait_status >= 0) {
         if (WIFEXITED(result.wait_status)) status->exit_code = WEXITSTATUS(result.wait_status);
         if (WIFSIGNALED(result.wait_status)) status->signal = WTERMSIG(result.wait_status);
     }
+#endif
     if (result.cleanup_error) {
-        snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "worker cleanup failed: %s", strerror(result.cleanup_error));
+        describe_error(error, "worker cleanup failed", result.cleanup_error);
+#ifdef _WIN32
+        if (result.transport_operation) {
+            snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "%s (Windows error %u), cleanup (Windows error %u)",
+                     result.transport_operation, (unsigned int)result.transport_error,
+                     (unsigned int)result.cleanup_error);
+        }
+    } else if (result.transport_operation) {
+        describe_error(error, result.transport_operation, result.transport_error);
+#endif
     } else if (result.outcome == REPLY) {
         if (result.value >= 0 && result.value <= maximum) return (int)result.value;
-        if (result.value == -1 && worker->pid) {
+        if (result.value == -1 && worker_active(worker)) {
             status->outcome = HOST_ERROR;
             memcpy(error, worker->audio->error, CLAP_ISOLATION_ERROR_BYTES);
             error[CLAP_ISOLATION_ERROR_BYTES - 1] = '\0';
@@ -198,8 +228,16 @@ static int command(struct worker *worker, struct request request, int timeout_ms
 struct worker *clap_isolation_start(const char *executable, const char *bundle, const char *plugin_id,
                                    char *error) {
     struct worker *worker = malloc(sizeof *worker);
-    if (!worker || start_worker(worker, executable, bundle, plugin_id) != 0) {
-        snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "launch worker (exec, shared IPC, pidfd): %s", strerror(errno));
+    if (!worker) {
+        snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "allocate isolation worker");
+        return NULL;
+    }
+    if (start_worker(worker, executable, bundle, plugin_id) != 0) {
+#ifdef _WIN32
+        describe_error(error, "launch worker (process, shared IPC, job)", (int)GetLastError());
+#else
+        describe_error(error, "launch worker (exec, shared IPC, pidfd)", errno);
+#endif
         free(worker);
         return NULL;
     }
@@ -229,7 +267,7 @@ int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t fram
 int clap_isolation_process(struct worker *worker, const double *input, double *output, uint32_t samples,
                            const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
                            struct isolation_status *status, char *error) {
-    if (!worker || !worker->pid || samples != worker->samples || samples == 0 ||
+    if (!worker || !worker_active(worker) || samples != worker->samples || samples == 0 ||
         samples > CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN || n_updates > CLAP_HOST_MAX_PARAMS) {
         *status = (struct isolation_status){ .outcome = IPC_ERROR, .exit_code = -1 };
         snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "invalid processing buffer size");
@@ -248,8 +286,12 @@ int clap_isolation_close(struct worker *worker, int timeout_ms, struct isolation
 }
 
 int clap_isolation_dispose(struct worker *worker) {
-    int wait_status;
-    int error = worker->pid ? retire_worker(worker, 1, &wait_status) : 0;
+#ifdef _WIN32
+    int64_t status;
+#else
+    int32_t status;
+#endif
+    int error = worker_active(worker) ? retire_worker(worker, 1, &status) : 0;
     free(worker);
     return error;
 }

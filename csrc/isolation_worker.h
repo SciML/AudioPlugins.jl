@@ -3,13 +3,8 @@
 
 #include "clap_isolation.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/mman.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 struct isolation_host {
     long (*scan)(struct isolation_buffers *, const char *);
@@ -18,6 +13,59 @@ struct isolation_host {
     void (*close)(void);
     const char *(*last_error)(void);
 };
+
+static int isolation_dispatch(struct isolation_buffers *audio, const struct isolation_host *host,
+                              const struct request *request, const char *path, const char *id,
+                              int64_t *value) {
+    switch (request->operation) {
+    case SCAN:
+        if (!host->scan) return -1;
+        *value = host->scan(audio, path);
+        break;
+    case OPEN:
+        *value = host->open(audio, request, path, id);
+        break;
+    case PROCESS:
+        *value = host->process(audio, request);
+        break;
+    case CLOSE:
+        host->close();
+        *value = 0;
+        break;
+    default:
+        return -1;
+    }
+    if (*value < 0) snprintf(audio->error, sizeof audio->error, "%s", host->last_error());
+    return 0;
+}
+
+#ifdef _WIN32
+#include "isolation_windows.h"
+
+static int isolation_worker_main(int argc, char **argv, const struct isolation_host *host) {
+    if (argc != 2) return EXIT_FAILURE;
+    HANDLE memory = OpenFileMappingA(FILE_MAP_WRITE, FALSE, argv[1]);
+    if (!memory) return EXIT_FAILURE;
+    struct isolation_windows_mapping *mapping = MapViewOfFile(memory, FILE_MAP_WRITE, 0, 0, 0);
+    CloseHandle(memory);
+    if (!mapping) return EXIT_FAILURE;
+    HANDLE request_ready = (HANDLE)mapping->request_ready, result_ready = (HANDLE)mapping->result_ready;
+    for (;;) {
+        if (WaitForSingleObject(request_ready, INFINITE) != WAIT_OBJECT_0) return EXIT_FAILURE;
+        const struct request request = mapping->request;
+        if (isolation_dispatch(&mapping->audio, host, &request, mapping->arguments,
+                               mapping->arguments + mapping->plugin_id_offset, &mapping->result) != 0)
+            return EXIT_FAILURE;
+        if (!SetEvent(result_ready)) return EXIT_FAILURE;
+        if (request.operation == CLOSE) return EXIT_SUCCESS;
+    }
+}
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 static int isolation_worker_main(int argc, char **argv, const struct isolation_host *host) {
     if (argc != 3) return EXIT_FAILURE;
@@ -34,28 +82,11 @@ static int isolation_worker_main(int argc, char **argv, const struct isolation_h
         if (received != sizeof request) return EXIT_FAILURE;
 
         int64_t value;
-        switch (request.operation) {
-        case SCAN:
-            if (!host->scan) return EXIT_FAILURE;
-            value = host->scan(audio, argv[1]);
-            break;
-        case OPEN:
-            value = host->open(audio, &request, argv[1], argv[2]);
-            break;
-        case PROCESS:
-            value = host->process(audio, &request);
-            break;
-        case CLOSE:
-            host->close();
-            value = 0;
-            break;
-        default:
-            return EXIT_FAILURE;
-        }
-        if (value < 0) snprintf(audio->error, sizeof audio->error, "%s", host->last_error());
+        if (isolation_dispatch(audio, host, &request, argv[1], argv[2], &value) != 0) return EXIT_FAILURE;
         if (send(control, &value, sizeof value, MSG_NOSIGNAL) != sizeof value) return EXIT_FAILURE;
         if (request.operation == CLOSE) return EXIT_SUCCESS;
     }
 }
+#endif
 
 #endif

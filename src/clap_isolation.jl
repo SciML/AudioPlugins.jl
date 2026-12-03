@@ -15,8 +15,12 @@ const _ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
 const _ISOLATION_BUILD_LOCK = ReentrantLock()
 
 function _require_isolation_platform(format = "CLAP")
-    Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu") ||
-        throw(ArgumentError("$format isolation requires x86_64 Linux with glibc"))
+    linux = Sys.islinux() && endswith(Sys.MACHINE, "-gnu")
+    windows = Sys.iswindows() && format == "CLAP"
+    if Sys.ARCH !== :x86_64 || !(linux || windows)
+        platforms = format == "CLAP" ? "x86_64 Linux with glibc or x86_64 Windows" : "x86_64 Linux with glibc"
+        throw(ArgumentError("$format isolation requires $platforms"))
+    end
     return nothing
 end
 
@@ -30,15 +34,18 @@ function _isolation_build(cache, format, scratch, sources, options; library_path
         try
             source = dirname(CLAP_SRC)
             name = lowercase(format)
-            worker = joinpath(dir, "$name-isolation-worker")
-            client = joinpath(dir, "lib$(name)_isolation.so")
+            suffix = Sys.iswindows() ? ".exe" : ""
+            worker = joinpath(dir, "$name-isolation-worker$suffix")
+            client = joinpath(dir, "lib$(name)_isolation.$(Libdl.dlext)")
             flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra"]
             _run_build(
                 `$compiler $flags -o $worker $(joinpath(source, "$(name)_isolation_worker.c")) $sources $options`,
                 "$format isolation worker"
             )
+            dynamic = Sys.iswindows() ? ["-shared"] : ["-fPIC", "-fvisibility=hidden", "-shared", "-Wl,-z,defs"]
+            libraries = Sys.iswindows() ? ["-lole32"] : String[]
             _run_build(
-                `$compiler $flags -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $client $(joinpath(source, "clap_isolation_client.c"))`,
+                `$compiler $flags $dynamic -o $client $(joinpath(source, "clap_isolation_client.c")) $libraries`,
                 "$format isolation client"
             )
             executable = library_path === nothing ? worker : _isolation_launcher(worker, library_path)
@@ -64,9 +71,10 @@ function _isolation_launcher(worker, library_path)
     return launcher
 end
 
-_clap_isolation_build() = _isolation_build(
-    _ISOLATION_BUILD, "CLAP", "clap_isolation", [CLAP_SRC], ["-DCLAP_ISOLATED_WORKER", "-ldl", "-lm"]
-)
+function _clap_isolation_build()
+    options = Sys.iswindows() ? ["-DCLAP_ISOLATED_WORKER"] : ["-DCLAP_ISOLATED_WORKER", "-ldl", "-lm"]
+    return _isolation_build(_ISOLATION_BUILD, "CLAP", "clap_isolation", [CLAP_SRC], options)
+end
 
 """
     IsolatedClapError <: Exception
@@ -103,8 +111,8 @@ end
 
 struct _ClapIsolationStatus
     outcome::Cint
-    exit_code::Cint
     signal::Cint
+    exit_code::Int64
 end
 
 struct _ClapIsolationUpdate
@@ -112,7 +120,7 @@ struct _ClapIsolationUpdate
     value::Cdouble
 end
 
-_isolation_result() = (Ref(_ClapIsolationStatus(3, -1, 0)), zeros(UInt8, _ISOLATION_ERROR_BYTES))
+_isolation_result() = (Ref(_ClapIsolationStatus(3, 0, -1)), zeros(UInt8, _ISOLATION_ERROR_BYTES))
 
 function _isolation_cstring(bytes)
     terminal = findfirst(iszero, bytes)
@@ -151,7 +159,7 @@ function _start_isolation(build, bundle, id, error_type = IsolatedClapError)
         start, Ptr{Cvoid}, (Cstring, Cstring, Cstring, Ptr{UInt8}),
         build.executable, bundle, id, bytes
     )
-    _check_isolation_result(native == C_NULL ? -1 : 0, :start, _ClapIsolationStatus(3, -1, 0), bytes, error_type)
+    _check_isolation_result(native == C_NULL ? -1 : 0, :start, _ClapIsolationStatus(3, 0, -1), bytes, error_type)
     return native
 end
 
@@ -263,12 +271,12 @@ deadline in seconds, rounded up to a millisecond. A worker exit, command
 timeout, or processing failure discards state and throws
 [`IsolatedClapError`](@ref). Open a new instance to retry.
 
-Requires x86_64 Linux with kernel 5.3 or newer, pidfds, glibc 2.34 or newer,
-and a GCC- or Clang-compatible C compiler targeting that system. The first
-opt-in call in each Julia process builds and loads the worker and client
-from the shipped sources in Scratch. Workers run with the caller's privileges.
-Timeout cleanup signals the direct worker through its pidfd and assumes
-the kernel can terminate it. Leave child reaping to the isolation client.
+Requires a GCC- or Clang-compatible C compiler on x86_64 Linux or Windows.
+Linux needs glibc 2.34 or newer and kernel 5.3 or newer with pidfds. Windows
+needs Windows 10 or later and a MinGW-compatible compiler. The first opt-in
+call builds and loads the shipped worker and client in Scratch. Workers run
+with the caller's privileges. Cleanup uses a pidfd on Linux and a process
+handle and job object on Windows. Leave worker cleanup to the isolation client.
 """
 mutable struct IsolatedClapInstance <: _IsolatedInstance
     const build::_ClapIsolationBuild
