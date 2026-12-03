@@ -41,7 +41,7 @@ block processing, latency) and built by `export_plugin` from a step function:
 
 ## Opt-in CLAP process isolation
 
-For offline Julia processing on x86_64 Linux, use a separate worker for
+For offline Julia processing on x86_64 or AArch64 Linux, use a separate worker for
 discovery, plugin initialization, processing, and teardown.
 
 ```julia
@@ -485,7 +485,7 @@ deactivates the others (a sidechain input, event buses); no editor is ever creat
   the Julia process down with it. Opt-in [CLAP](#opt-in-clap-process-isolation),
   [LV2](docs/src/hosting.md#isolated-lv2-hosting), and
   [VST3](docs/src/hosting.md#isolated-vst3-hosting) workers contain crashes during
-  offline calls from Julia on x86_64 Linux. The workers share the caller's privileges.
+  offline calls from Julia on x86_64 and AArch64 Linux. The workers share the caller's privileges.
 - **The synchronous offline hosts do not provide realtime discipline.** CLAP and VST3 alike
   ask a host to keep an audio thread that never blocks and never allocates (VST3 additionally distinguishes
   the main thread from the processing thread; the synchronous offline host calls everything from whichever

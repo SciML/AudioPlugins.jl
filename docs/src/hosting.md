@@ -495,7 +495,7 @@ at a block boundary. Repeating an unchanged value sends no event. Each
 instance keeps the plugin state between blocks. Use the do-block form or call
 [`clap_close!`](@ref) in `finally`.
 
-This offline Julia API supports x86_64 Linux, kernel 5.3 or newer with
+This offline Julia API supports x86_64 and AArch64 Linux, kernel 5.3 or newer with
 working pidfds, glibc 2.34 or newer, and a GCC- or Clang-compatible C11
 compiler targeting that system. It builds the shipped C worker and client
 once per Julia process on first use in an executable Scratch directory.
@@ -602,8 +602,8 @@ lv2_process!
 ## Isolated LV2 in generated graphs
 
 [`build_lv2_graph_isolation!`](@ref) builds the host library and a companion
-worker for offline audio and control processing. Bind the graph's named
-`lv2_*_for` symbols to the returned library. At setup, call
+worker for offline audio and control processing on x86_64 Linux. Bind the
+graph's named `lv2_*_for` symbols to the returned library. At setup, call
 `lv2_host_open_isolated_instance(worker, search_path, uri, rate, frames, channels, timeout_ms)`
 from the library and pass the returned handle to the scalar operators. The
 same library also accepts ordinary handles from `lv2_host_open_instance`.

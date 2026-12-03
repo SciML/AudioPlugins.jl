@@ -17,8 +17,14 @@ const _ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
 const _ISOLATION_BUILD_LOCK = ReentrantLock()
 
 function _require_isolation_platform(format = "CLAP")
+    Sys.islinux() && Sys.ARCH in (:x86_64, :aarch64) && endswith(Sys.MACHINE, "-gnu") ||
+        throw(ArgumentError("$format isolation requires x86_64 or AArch64 Linux with glibc"))
+    return nothing
+end
+
+function _require_graph_isolation_platform(format)
     Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu") ||
-        throw(ArgumentError("$format isolation requires x86_64 Linux with glibc"))
+        throw(ArgumentError("$format graph isolation requires x86_64 Linux with glibc"))
     return nothing
 end
 
@@ -92,12 +98,12 @@ or link a standalone C graph to it. Open an isolated handle with
 from this library. The `clap_*_for` operators and `clap_host_close_instance`
 use the returned handle.
 
-Requires the Linux platform and toolchain described by
+Requires x86_64 Linux and the toolchain described by
 [`IsolatedClapInstance`](@ref). Graph processing is offline and blocks
 until the worker's reply or deadline.
 """
 function build_clap_graph_isolation!(directory::AbstractString)
-    _require_isolation_platform()
+    _require_graph_isolation_platform("CLAP")
     return _build_graph_isolation!(
         directory, "CLAP", CLAP_SRC, ["-DCLAP_ISOLATED_WORKER", CLAP_SRC, "-ldl", "-lm"],
         ["-DCLAP_GRAPH_ISOLATION", "-ldl", "-lm"]
@@ -333,7 +339,7 @@ deadline in seconds, rounded up to a millisecond. A worker exit, command
 timeout, or processing failure discards state and throws
 [`IsolatedClapError`](@ref). Open a new instance to retry.
 
-Requires x86_64 Linux with kernel 5.3 or newer, pidfds, glibc 2.34 or newer,
+Requires x86_64 or AArch64 Linux with kernel 5.3 or newer, pidfds, glibc 2.34 or newer,
 and a GCC- or Clang-compatible C compiler targeting that system. The first
 opt-in call in each Julia process builds and loads the worker and client
 from the shipped sources in Scratch. Workers run with the caller's privileges.
