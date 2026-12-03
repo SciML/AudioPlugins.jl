@@ -90,3 +90,7 @@ os = ["ubuntu-latest"]
 [LV2Isolation]
 versions = ["lts", "1"]
 os = ["ubuntu-latest"]
+
+[VST3Isolation]
+versions = ["lts", "1"]
+os = ["ubuntu-latest"]

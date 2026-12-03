@@ -218,7 +218,7 @@ int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t fram
                         int timeout_ms, uint32_t *ids, struct isolation_status *status, char *error) {
     struct request request = { .operation = OPEN, .frames = frames, .channels = channels,
                                .sample_rate = sample_rate };
-    int count = command(worker, request, timeout_ms, CLAP_HOST_MAX_PARAMS, status, error);
+    int count = command(worker, request, timeout_ms, ISOLATION_MAX_PARAMS, status, error);
     if (count >= 0) {
         worker->samples = frames * channels;
         memcpy(ids, worker->audio->parameter_ids, (size_t)count * sizeof *ids);
@@ -230,7 +230,7 @@ int clap_isolation_process(struct worker *worker, const double *input, double *o
                            const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
                            struct isolation_status *status, char *error) {
     if (!worker || !worker->pid || samples != worker->samples || samples == 0 ||
-        samples > CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN || n_updates > CLAP_HOST_MAX_PARAMS) {
+        samples > CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN || n_updates > ISOLATION_MAX_PARAMS) {
         *status = (struct isolation_status){ .outcome = IPC_ERROR, .exit_code = -1 };
         snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "invalid processing buffer size");
         return -1;

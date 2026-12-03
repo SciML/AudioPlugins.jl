@@ -35,7 +35,7 @@ end
 
 function build_parameter_bundles(dir, sdk_paths)
     root = dirname(@__DIR__)
-    cc, cxx = AudioPlugins._c_compiler(), AudioPlugins._cxx_compiler()
+    cc = AudioPlugins._c_compiler()
     arch = AudioPlugins._c_arch_flags()
     lvdir = joinpath(dir, "lv2")
     mkpath(lvdir)
@@ -53,6 +53,13 @@ function build_parameter_bundles(dir, sdk_paths)
     text = replace(text, "] ." => "],\n$ports ."; count = 1)
     write(ttl, text)
 
+    return lv2_default_path(lvdir), build_vst3_parameter_bundle(dir, sdk_paths)
+end
+
+function build_vst3_parameter_bundle(dir, sdk_paths; flags = String[])
+    root = dirname(@__DIR__)
+    cxx = AudioPlugins._cxx_compiler()
+    arch = AudioPlugins._c_arch_flags()
     sdk, lib = sdk_paths
     vst = joinpath(dir, "params.vst3")
     inner = joinpath(vst, "Contents", AudioPlugins._vst3_module_dir())
@@ -65,8 +72,8 @@ function build_parameter_bundles(dir, sdk_paths)
         ("linuxmain.cpp", "params.so", String[])
     end
     output = joinpath(inner, name)
-    run(`$cxx $arch -std=c++17 -O2 -fPIC -shared -DRELEASE=1 -DAP_TEST_EXTRA_PARAMS -I$sdk
+    run(`$cxx $arch -std=c++17 -O2 -fPIC -shared -DRELEASE=1 -DAP_TEST_EXTRA_PARAMS $flags -I$sdk
          $root/test/plugins/ap_test_vst3.cpp $sdk/public.sdk/source/vst/vstsinglecomponenteffect.cpp
          $sdk/public.sdk/source/main/$entry -L$lib -lsdk -lsdk_common -lbase -lpluginterfaces -pthread $platform -o $output`)
-    return lv2_default_path(lvdir), vst
+    return vst
 end

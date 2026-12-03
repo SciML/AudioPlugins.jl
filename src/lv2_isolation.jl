@@ -2,12 +2,8 @@ export IsolatedLv2Instance, IsolatedLv2Error, lv2_process!
 
 const _LV2_ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
 
-function _lv2_isolation_build()
-    library = lv2_lib_path()
-    search_path = dirname(library) * ":" * LV2Host_jll.LIBPATH[]
-    options = [library, "-Xlinker", "-rpath-link", "-Xlinker", search_path, "-lm"]
-    return _isolation_build(_LV2_ISOLATION_BUILD, "LV2", "lv2_isolation", String[], options; library_path = search_path)
-end
+_lv2_isolation_build() =
+    _isolation_jll_build(_LV2_ISOLATION_BUILD, "LV2", "lv2_isolation", lv2_lib_path(), LV2Host_jll.LIBPATH[])
 
 """
     IsolatedLv2Error <: Exception
@@ -105,4 +101,4 @@ Invalid input throws before sending a command. A host or worker failure
 throws [`IsolatedLv2Error`](@ref) and closes the instance.
 """
 lv2_process!(instance::IsolatedLv2Instance, samples::AbstractVector{<:Real}; params = ()) =
-    _process_isolation(instance, samples, params, floatmax(Float32))
+    _process_isolation(instance, samples, params, value -> abs(Float64(value)) <= floatmax(Float32))

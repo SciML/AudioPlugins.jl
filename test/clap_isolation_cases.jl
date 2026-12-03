@@ -5,17 +5,7 @@ const AP = AudioPlugins
 const INPUT = [0.5, -0.25, 1.0, -0.5, -0.125, 0.75, 0.25, -1.0]
 const FIXTURE_MODE = "AP_CLAP_TEST_FAULT"
 
-function resources()
-    descriptors = length(readdir("/proc/self/fd"))
-    mappings = count(contains("/memfd:clap-isolation"), readlines("/proc/self/maps"))
-    children = sort!(
-        [
-            pid for tid in readdir("/proc/self/task")
-                for pid in split(read("/proc/self/task/$tid/children", String))
-        ]
-    )
-    return (; descriptors, mappings, children)
-end
+include("isolation_resources.jl")
 
 function expect_failure(f, operation, reason; exit_code = nothing, signal = nothing)
     result = try
