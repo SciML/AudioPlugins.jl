@@ -54,6 +54,9 @@ in [Isolated CLAP hosting](@ref).
 [`IsolatedLv2Instance`](@ref), [`IsolatedLv2Error`](@ref), and
 [`lv2_process!`](@ref) are documented in [Isolated LV2 hosting](@ref).
 
+[`build_lv2_graph_isolation!`](@ref) is documented in
+[Isolated LV2 in generated graphs](@ref).
+
 ## Offline VST3 isolation
 
 [`IsolatedVst3Instance`](@ref), [`IsolatedVst3Error`](@ref), and

@@ -36,6 +36,8 @@
 
 #if defined(_WIN32) && defined(LV2_HOST_BUILD)
 #define LV2_HOST_API __declspec(dllexport)
+#elif defined(LV2_GRAPH_ISOLATION)
+#define LV2_HOST_API __attribute__((visibility("default")))
 #else
 #define LV2_HOST_API
 #endif
@@ -273,6 +275,13 @@ LV2_HOST_API double lv2_out_valid_for(double handle, double dep);
 LV2_HOST_API long lv2_host_open_index_for(double handle);
 LV2_HOST_API double lv2_host_open_instance(const char *path, const char *id, double rate, double block, double channels);
 LV2_HOST_API void lv2_host_close_instance(double handle);
+
+/* Open an audio/control instance in the source-built graph isolation library.
+ * The worker executable path is absolute. Returns a handle or NaN. Use the
+ * same _for operators and close function as for other instance handles. */
+LV2_HOST_API double lv2_host_open_isolated_instance(
+    const char *worker, const char *lv2_path, const char *uri, double rate,
+    double block, double channels, int timeout_ms);
 LV2_HOST_API double lv2_set_param(double dep, double id, double value);
 LV2_HOST_API double lv2_set_param_for(double handle, double dep, double id, double value);
 LV2_HOST_API double lv2_expect(double dep, double index);

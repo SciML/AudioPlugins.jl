@@ -599,6 +599,34 @@ IsolatedLv2Error
 lv2_process!
 ```
 
+## Isolated LV2 in generated graphs
+
+[`build_lv2_graph_isolation!`](@ref) builds the host library and a companion
+worker for offline audio and control processing. Bind the graph's named
+`lv2_*_for` symbols to the returned library. At setup, call
+`lv2_host_open_isolated_instance(worker, search_path, uri, rate, frames, channels, timeout_ms)`
+from the library and pass the returned handle to the scalar operators. The
+same library also accepts ordinary handles from `lv2_host_open_instance`.
+
+Chained controls and inline slots use LV2 port indices. Inline values take
+precedence for the same port. Isolated controls use the worker's parameter
+table and require finite values in the Float32 range. Plugins with connected
+Atom ports require an in-process LV2 handle.
+
+Open or process failure returns `NaN`. Read `lv2_host_last_error()` from
+the graph library for the diagnostic. A failed worker invalidates its tokens.
+Use `lv2_host_close_instance` to release the handle and open a fresh handle
+to retry. Serialize calls across handles.
+
+Standalone C graphs can include `csrc/lv2_host.h` and link to the returned
+library. Keep the companion worker and the registered LV2/lilv artifacts
+available while the graph runs. The package's ordinary Julia operators use
+the registered in-process host.
+
+```@docs
+build_lv2_graph_isolation!
+```
+
 ## Isolated VST3 hosting
 
 Use [`IsolatedVst3Instance`](@ref) to open and process one offline effect in a

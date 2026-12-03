@@ -66,9 +66,14 @@ function _isolation_launcher(worker, library_path)
     return launcher
 end
 
-function _isolation_jll_build(cache, format, scratch, library, library_path)
+function _isolation_jll_link(library, library_path)
     search_path = dirname(library) * ":" * library_path
     options = [library, "-Xlinker", "-rpath-link", "-Xlinker", search_path, "-lm"]
+    return (; options, search_path)
+end
+
+function _isolation_jll_build(cache, format, scratch, library, library_path)
+    options, search_path = _isolation_jll_link(library, library_path)
     return _isolation_build(cache, format, scratch, String[], options; library_path = search_path)
 end
 
@@ -93,22 +98,33 @@ until the worker's reply or deadline.
 """
 function build_clap_graph_isolation!(directory::AbstractString)
     _require_isolation_platform()
+    return _build_graph_isolation!(
+        directory, "CLAP", CLAP_SRC, ["-DCLAP_ISOLATED_WORKER", CLAP_SRC, "-ldl", "-lm"],
+        ["-DCLAP_GRAPH_ISOLATION", "-ldl", "-lm"]
+    )
+end
+
+function _build_graph_isolation!(directory, format, host, worker_options, host_options; worker_library_path = nothing)
     compiler = _c_compiler()
-    compiler === nothing && error("CLAP graph isolation needs a C compiler (cc, gcc, or clang)")
-    output = mktempdir(mkpath(abspath(directory)); prefix = "clap-graph-", cleanup = false)
+    compiler === nothing && error("$format graph isolation needs a C compiler (cc, gcc, or clang)")
+    name = lowercase(format)
+    output = mktempdir(mkpath(abspath(directory)); prefix = "$name-graph-", cleanup = false)
     try
-        worker = joinpath(output, "clap-isolation-worker")
-        library = joinpath(output, "libclap_graph_isolation.so")
-        source = dirname(CLAP_SRC)
+        worker = joinpath(output, "$name-isolation-worker")
+        library = joinpath(output, "lib$(name)_graph_isolation.so")
+        source = dirname(host)
         flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra"]
         _run_build(
-            `$compiler $flags -DCLAP_ISOLATED_WORKER -o $worker $(joinpath(source, "clap_isolation_worker.c")) $CLAP_SRC -ldl -lm`,
-            "CLAP graph isolation worker"
+            `$compiler $flags -o $worker $(joinpath(source, "$(name)_isolation_worker.c")) $worker_options`,
+            "$format graph isolation worker"
         )
         _run_build(
-            `$compiler $flags -DCLAP_GRAPH_ISOLATION -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $library $CLAP_SRC $(joinpath(source, "clap_isolation_client.c")) -ldl -lm`,
-            "CLAP graph isolation host"
+            `$compiler $flags -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $library $host $(joinpath(source, "clap_isolation_client.c")) $host_options`,
+            "$format graph isolation host"
         )
+        if worker_library_path !== nothing
+            worker = _isolation_launcher(worker, worker_library_path)
+        end
         return (; library, worker)
     catch
         rm(output; recursive = true, force = true)

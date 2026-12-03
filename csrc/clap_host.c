@@ -189,23 +189,7 @@ static double next_token(state_t *s, double previous);
 static void reset_host_state(state_t *s);
 
 static void graph_error(const char *operation, struct isolation_status status, const char *detail) {
-    char reason[80];
-    switch (status.outcome) {
-    case WORKER_EXIT:
-        if (status.signal) snprintf(reason, sizeof reason, "worker signal %d", status.signal);
-        else if (status.exit_code >= 0) snprintf(reason, sizeof reason, "worker exit %d", status.exit_code);
-        else snprintf(reason, sizeof reason, "worker exited");
-        break;
-    case DEADLINE:
-        snprintf(reason, sizeof reason, "timed out");
-        break;
-    case HOST_ERROR:
-        snprintf(reason, sizeof reason, "host error");
-        break;
-    default:
-        snprintf(reason, sizeof reason, "IPC error");
-    }
-    set_err("isolated CLAP %s: %s%s%s", operation, reason, *detail ? ": " : "", detail);
+    isolation_graph_error(ERR, sizeof ERR, "CLAP", operation, status, detail);
 }
 
 static void discard_graph_worker(state_t *s) {

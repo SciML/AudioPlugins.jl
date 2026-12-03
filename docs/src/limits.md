@@ -11,9 +11,10 @@ plugin that segfaults can take the Julia process down with it.
 [Isolated CLAP hosting](@ref), [Isolated LV2 hosting](@ref), and
 [Isolated VST3 hosting](@ref) provide opt-in crash containment for offline
 Julia calls on x86_64 Linux. The workers run with the caller's privileges
-and lose their plugin state on failure. [Isolated CLAP in generated graphs](@ref)
-provides the named scalar C ABI on the same platform. LV2 and VST3 generated
-graphs use in-process hosting.
+and lose their plugin state on failure. [Isolated CLAP in generated graphs](@ref) and
+[Isolated LV2 in generated graphs](@ref) provide a named scalar C ABI for
+audio and controls on the same platform. Generated graphs use in-process
+hosting for VST3 and for LV2 plugins with Atom ports.
 
 Tracked as [issue #7](https://github.com/SciML/AudioPlugins.jl/issues/7).
 

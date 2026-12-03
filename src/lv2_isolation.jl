@@ -1,9 +1,45 @@
+using Lilv_jll: liblilv
+
 export IsolatedLv2Instance, IsolatedLv2Error, lv2_process!
+export build_lv2_graph_isolation!
 
 const _LV2_ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
 
 _lv2_isolation_build() =
     _isolation_jll_build(_LV2_ISOLATION_BUILD, "LV2", "lv2_isolation", lv2_lib_path(), LV2Host_jll.LIBPATH[])
+
+"""
+    build_lv2_graph_isolation!(directory) -> (; library, worker)
+
+Build an offline LV2 graph host and its worker in a new subdirectory of
+`directory`. Use the absolute `library` path to bind the named `lv2_*_for`
+operators, and pass `worker` to
+`lv2_host_open_isolated_instance(worker, search_path, uri, rate, frames, channels, timeout_ms)`.
+Use `lv2_host_close_instance` to release the returned handle.
+
+Isolated handles support plugins with audio and control ports. Control inputs
+are the ports exposed by the worker's parameter table, up to 64.
+Requires the Linux platform and toolchain described by
+[`IsolatedLv2Instance`](@ref). The worker uses the registered LV2 host and the
+graph library uses the lilv headers and runtime shipped in its JLL dependencies.
+Keep the returned files and the JLL artifacts available while the graph runs.
+"""
+function build_lv2_graph_isolation!(directory::AbstractString)
+    _require_isolation_platform("LV2")
+    worker = _isolation_jll_link(lv2_lib_path(), LV2Host_jll.LIBPATH[])
+    library = Libdl.dlpath(liblilv)
+    header_dir = joinpath(dirname(dirname(library)), "include", "lilv-0")
+    vendor_dir = joinpath(dirname(LV2_SRC), "vendor")
+    host_options = [
+        "-DLV2_GRAPH_ISOLATION", "-I$vendor_dir", "-I$header_dir", library,
+        "-Xlinker", "-rpath-link", "-Xlinker", worker.search_path,
+        "-Wl,--disable-new-dtags", "-Xlinker", "-rpath", "-Xlinker", worker.search_path, "-lm",
+    ]
+    return _build_graph_isolation!(
+        directory, "LV2", LV2_SRC, ["-DLV2_GRAPH_WORKER"; worker.options], host_options;
+        worker_library_path = worker.search_path
+    )
+end
 
 """
     IsolatedLv2Error <: Exception
