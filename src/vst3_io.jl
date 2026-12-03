@@ -409,8 +409,8 @@ The VST3 counterpart of [`AudioPlugins.clp_process`](@ref). The `id`s are VST3
 
 Processing runs on the caller's thread and is not realtime-safe: garbage
 collection, allocation, and solver retries can delay blocks. Suitable for offline
-use, not a live stream with a deadline. See the README's
-[Known limits](https://github.com/SciML/AudioPlugins.jl#known-limits).
+use, not a live stream with a deadline; for live streams use [`open_live`](@ref).
+See the README's [Known limits](https://github.com/SciML/AudioPlugins.jl#known-limits).
 """
 vst3_process(dep, id0, v0, id1, v1, id2, v2, id3, v3) =
     ccall(

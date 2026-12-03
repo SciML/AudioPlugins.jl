@@ -146,21 +146,20 @@ without changing the existing symbols. Handles are never reused, and stale
 or foreign block tokens are refused. Tokens are opaque: do not do arithmetic
 on them. Opening still happens driver-side, where bundle paths are strings.
 
-The instance ABI needs a `CLAPHost_jll` build from these C sources; the currently
-required 1.2 build does not provide it. Until that JLL is released and the
-compat floor updated, use the local-build preference described above. The
-`CLAPInstances` test group compiles the shipped sources directly so CI can
-exercise the new ABI before its JLL release.
+`CLAPHost_jll` 1.8.2+ exports the instance ABI. The local-build preference
+described above overrides it when developing `csrc/clap_host.c` itself.
+The `CLAPInstances` test group compiles the shipped sources directly so CI
+exercises the same ABI the JLL provides.
 
 ## Experimental native live hosting
 
-The source-built live engine supports **CLAP, LV2, and VST3**, with isolated
+The native live engine supports **CLAP, LV2, and VST3**, with isolated
 sessions, bounded audio/event queues, and native timer or playback/capture
 drivers. Linux, macOS, and Windows platform code supplies control dispatch and
 optional realtime priority. [`docs/src/live.md`](docs/src/live.md) documents
 building, device selection, lifecycle rules, supported layouts, and limits.
-The released JLLs remain supported; live mode currently requires an explicit
-source-built library. Cross-platform CI, physical-device validation, and JLL
+The registered host JLLs export the experimental live ABI. Pass `library` to
+select a source-built library. Cross-platform CI, physical-device validation, and JLL
 publication gate the general release for issue #8.
 
 ## Plugin collections
@@ -486,11 +485,12 @@ deactivates the others (a sidechain input, event buses); no editor is ever creat
   the Julia process down with it. [Opt-in process isolation](#opt-in-clap-process-isolation)
   covers offline CLAP calls from Julia on x86_64 Linux. Its worker shares the caller's
   privileges.
-- **The synchronous hosts do not provide realtime discipline.** CLAP and VST3 alike
+- **The synchronous offline hosts do not provide realtime discipline.** CLAP and VST3 alike
   ask a host to keep an audio thread that never blocks and never allocates (VST3 additionally distinguishes
-  the main thread from the processing thread; this host calls everything from whichever
+  the main thread from the processing thread; the synchronous offline host calls everything from whichever
   thread calls it). A garbage-collected process driving a solver that may retry a step
   cannot promise that. Harmless offline; not harmless on a live capture with a deadline.
+  For live streams, use `open_live` (backed by the dedicated native live processing thread).
 - **Reported latency is surfaced, not compensated, by default.** `clap_open!` accepts
   `compensate_latency = true`, an opt-in Julia-side mode that aligns the stream:
   `clap_out` then returns block k aligned with input block k and `clap_flush!` yields

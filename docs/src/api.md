@@ -4,7 +4,7 @@
 CurrentModule = AudioPlugins
 ```
 
-Every exported name is listed here. Names shown as `AudioPlugins.something` are not
+Every exported name is listed here or in [Instance API](instances.md). Names shown as `AudioPlugins.something` are not
 exported: they are the format-extension interface and the node-side operators, documented
 because writing a new format or driving the processing path needs them.
 
@@ -360,3 +360,7 @@ AudioPlugins.runtime_layout
 AudioPlugins.pkgconfig_flags
 AudioPlugins.julia_step_header
 ```
+
+## Independent LV2 and VST3 instances
+
+See the [independent instance API](instances.md) for constructors and scalar operators.

@@ -3,13 +3,15 @@
 The native live engine implements the direction approved in
 [issue #8](https://github.com/SciML/AudioPlugins.jl/issues/8#issuecomment-5956165702).
 It has isolated CLAP, LV2, and VST3 adapters, a timer driver, and native device
-playback/capture for Linux, macOS, and Windows. This is a source-built development
-API. The released JLLs still lack it; loading AudioPlugins with them remains
-supported. Binary publication and physical-device validation are release gates.
+playback/capture for Linux, macOS, and Windows. The default `library` for this
+experimental API is the registered host JLL (`CLAPHost_jll`, `LV2Host_jll`, or
+`VST3Host_jll`), which exports the live ABI. `library` also accepts another
+live-capable build.
 
-## Build
+## Building from source
 
-The CMake build uses vendored CLAP/LV2 headers and miniaudio 0.11.23 (MIT-0;
+Building the engine by hand is only needed to develop `csrc/`; the JLLs already
+ship it. The CMake build uses vendored CLAP/LV2 headers and miniaudio 0.11.23 (MIT-0;
 see `csrc/vendor/PROVENANCE.md`). LV2 additionally links lilv. VST3 requires a
 built MIT-licensed SDK 3.8 or later. Specify its include tree and library folder:
 
@@ -42,9 +44,8 @@ cc -std=c11 -O2 -fPIC -shared -o /tmp/libclap_live.so \
 ```julia
 using AudioPlugins
 
-library = "/absolute/path/to/libaudioplugins_live.so"
 bundle = clap_test_bundle()
-open_live(bundle; plugin_id = "ap.gain", library,
+open_live(bundle; plugin_id = "ap.gain",  # library defaults to CLAPHost_jll
           channels = 2, block_size = 64) do session
     input = ones(Float32, 128) # interleaved stereo
     output = similar(input)

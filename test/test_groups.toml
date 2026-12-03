@@ -1,10 +1,8 @@
 # The CI matrix and the test groups, in one place: `.github/workflows/Tests.yml`
 # expands this and `test/runtests.jl` dispatches on the GROUP it sets.
 #
-# Every group carries the full OS axis because what this package does is
-# platform-specific: the host is a prebuilt JLL that has no Windows build, the
-# exporter shells out to the platform C compiler, and a Julia step bundles its
-# runtime differently on Windows than elsewhere.
+# Every group carries the full OS axis because the host JLLs, exporter toolchain,
+# and Julia runtime bundling have platform-specific behavior.
 
 # The CLAP host itself, hosting the test bundle in this process.
 [Core]
@@ -78,6 +76,10 @@ versions = ["lts", "1"]
 os = ["ubuntu-latest", "macos-latest", "windows-latest"]
 
 [NativeStride]
+versions = ["lts", "1"]
+os = ["ubuntu-latest", "macos-latest", "windows-latest"]
+
+[OfflineInstances]
 versions = ["lts", "1"]
 os = ["ubuntu-latest", "macos-latest", "windows-latest"]
 

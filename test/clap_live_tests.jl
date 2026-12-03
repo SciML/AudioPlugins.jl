@@ -1,9 +1,8 @@
 using Test, AudioPlugins
-using AudioPlugins: CLAPHost_jll
 
 @testset "experimental CLAP live sessions" begin
     @test !live_available(; library = joinpath(mktempdir(), "missing.so"))
-    @test live_available() == (pkgversion(CLAPHost_jll) >= v"1.3")
+    @test live_available()
     if Sys.islinux()
         mktempdir() do dir
             root = dirname(@__DIR__)

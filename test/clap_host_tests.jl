@@ -82,24 +82,20 @@ else
         @testset "prebuilt instance ABI" begin
             host = Libdl.dlopen(clap_lib_path())
             try
-                @test (Libdl.dlsym_e(host, :clap_host_open_instance) != C_NULL) ==
-                    (pkgversion(AP.CLAPHost_jll) >= v"1.3")
+                @test Libdl.dlsym_e(host, :clap_host_open_instance) != C_NULL
             finally
                 Libdl.dlclose(host)
             end
-            # The 1.2 compatibility floor provides singleton hosting; 1.3 adds instances.
-            if pkgversion(AP.CLAPHost_jll) >= v"1.3"
-                saved = Ref{ClapInstance}()
-                ClapInstance(BUNDLE; plugin_id = "ap.gain", block_size = 32, channels = 1) do gain
-                    saved[] = gain
-                    @test clap_is_open(gain)
-                    input = repeat([0.5, -1.0], 16)
-                    token = clap_fill!(gain, input)
-                    result = AP.clp_process(gain, token, 0, 0.25, -1, 0, -1, 0, -1, 0)
-                    @test clap_out(gain, result) == repeat([0.125, -0.25], 16)
-                end
-                @test !clap_is_open(saved[])
+            saved = Ref{ClapInstance}()
+            ClapInstance(BUNDLE; plugin_id = "ap.gain", block_size = 32, channels = 1) do gain
+                saved[] = gain
+                @test clap_is_open(gain)
+                input = repeat([0.5, -1.0], 16)
+                token = clap_fill!(gain, input)
+                result = AP.clp_process(gain, token, 0, 0.25, -1, 0, -1, 0, -1, 0)
+                @test clap_out(gain, result) == repeat([0.125, -0.25], 16)
             end
+            @test !clap_is_open(saved[])
         end
 
         @testset "prebuilt identity ABI" begin

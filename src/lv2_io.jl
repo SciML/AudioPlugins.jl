@@ -470,8 +470,8 @@ lets it run again.
 
 Processing runs on the caller's thread and is not realtime-safe: garbage
 collection, allocation, and solver retries can delay blocks. Suitable for offline
-use, not a live stream with a deadline. See the README's
-[Known limits](https://github.com/SciML/AudioPlugins.jl#known-limits).
+use, not a live stream with a deadline; for live streams use [`open_live`](@ref).
+See the README's [Known limits](https://github.com/SciML/AudioPlugins.jl#known-limits).
 """
 lv2_process(dep, id0, v0, id1, v1, id2, v2, id3, v3) =
     ccall(
@@ -514,6 +514,8 @@ lv2_in_sample(dep, i, ch) =
     ccall((:lv2_in_sample, LV2_LIB), Cdouble, (Cdouble, Cdouble, Cdouble), dep, i, ch)
 """
     AudioPlugins.lv2_in_midi(dep, port, frame, b0[, b1[, b2]]) -> token
+    AudioPlugins.lv2_in_midi(instance::Lv2Instance, dep, port, frame, b0[, b1[, b2]]) -> token
+    AudioPlugins.lv2_in_midi(handle, dep, port, frame, b0, b1, b2) -> token
 
 Queue a MIDI event on atom input `port` at sample `frame` of the block `dep`
 names. Returns `dep` so queued events chain into [`lv2_process`](@ref), `NaN`
@@ -523,7 +525,7 @@ must be complete for its status byte (e.g. a note-on needs all three);
 variable-length sysex is refused. The driver-side [`lv2_midi!`](@ref) turns a
 refusal into an error.
 """
-lv2_in_midi(dep, port, frame, b0, b1 = NaN, b2 = NaN) =
+lv2_in_midi(dep::Real, port, frame, b0, b1 = NaN, b2 = NaN) =
     ccall(
     (:lv2_in_midi, LV2_LIB), Cdouble,
     (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),

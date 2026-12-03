@@ -17,14 +17,15 @@ is idempotent; a closed handle never names a later instance. Calls into the
 host must be serialized: instances may coexist, but parallel calls from
 multiple threads are not supported. Latency is reported, not compensated.
 
-Requires a host library built from the accompanying C sources with the
-instance API; see [`clap_lib_path`](@ref) for the development override.
+Requires `CLAPHost_jll` 1.8.2+, which exports the instance ABI. See
+[`clap_lib_path`](@ref) for the development override.
 """
 struct ClapInstance
     handle::Float64
 end
 
 Base.cconvert(::Type{Cdouble}, instance::ClapInstance) = instance.handle
+const _ClapHandle = Union{ClapInstance, Real}
 
 function ClapInstance(
         path::AbstractString; plugin_id::AbstractString = "",
@@ -77,8 +78,8 @@ from a generated node. Latency is not compensated.
 clap_copy!(destination::ClapInstance, source::ClapInstance, token::Real) =
     clp_copy(destination, source, token)
 
-"Scalar-double node operator for [`clap_copy!`](@ref), also accepting instances."
-clp_copy(destination, source, token) = ccall(
+"Scalar-double node operator for [`clap_copy!`](@ref), also accepting CLAP instances."
+clp_copy(destination::_ClapHandle, source::_ClapHandle, token) = ccall(
     (:clap_in_copy_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     destination, source, token
 )
@@ -149,27 +150,27 @@ function clap_params(instance::ClapInstance)
 end
 
 # Each overload remains a named ccall, so generated C can use the same ABI.
-clp_in_tone(instance, t, waveform, freq, amp) = ccall(
+clp_in_tone(instance::_ClapHandle, t, waveform, freq, amp) = ccall(
     (:clap_in_tone_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, t, waveform, freq, amp
 )
 
-clp_process(instance, dep, id0, v0, id1, v1, id2, v2, id3, v3) = ccall(
+clp_process(instance::_ClapHandle, dep, id0, v0, id1, v1, id2, v2, id3, v3) = ccall(
     (:clap_process_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, id0, v0, id1, v1, id2, v2, id3, v3
 )
 
-clp_set(instance, dep, id, value) = ccall(
+clp_set(instance::_ClapHandle, dep, id, value) = ccall(
     (:clap_set_param_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, id, value
 )
 
-clp_expect(instance, dep, index) = ccall(
+clp_expect(instance::_ClapHandle, dep, index) = ccall(
     (:clap_expect_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble),
     instance, dep, index
 )
 
-function clp_expect_id(instance, dep, index, id_fingerprint)
+function clp_expect_id(instance::_ClapHandle, dep, index, id_fingerprint)
     _require_identity_abi(clp_expect_id, CLAP_LIB)
     return ccall(
         (:clap_expect_id_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
@@ -177,27 +178,27 @@ function clp_expect_id(instance, dep, index, id_fingerprint)
     )
 end
 
-clp_out_rms(instance, dep) = ccall(
+clp_out_rms(instance::_ClapHandle, dep) = ccall(
     (:clap_out_rms_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-clp_out_peak(instance, dep) = ccall(
+clp_out_peak(instance::_ClapHandle, dep) = ccall(
     (:clap_out_peak_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-clp_out_valid(instance, dep) = ccall(
+clp_out_valid(instance::_ClapHandle, dep) = ccall(
     (:clap_out_valid_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble),
     instance, dep
 )
 
-clp_in_sample(instance, dep, i, ch) = ccall(
+clp_in_sample(instance::_ClapHandle, dep, i, ch) = ccall(
     (:clap_in_sample_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, i, ch
 )
 
-clp_out_sample(instance, dep, i, ch) = ccall(
+clp_out_sample(instance::_ClapHandle, dep, i, ch) = ccall(
     (:clap_out_sample_for, CLAP_LIB), Cdouble, (Cdouble, Cdouble, Cdouble, Cdouble),
     instance, dep, i, ch
 )

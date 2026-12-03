@@ -8,6 +8,11 @@ function await_output(s, out)
     end
     error("native processing failed to produce output: $(live_stats(s))")
 end
+@testset "registered JLL live ABI" begin
+    for format in (:clap, :lv2, :vst3)
+        @test live_available(; format)
+    end
+end
 @testset "live formats and devices" begin
     mktempdir() do dir
         lib, sdk = build_live(joinpath(dir, "build"))
@@ -119,7 +124,7 @@ end
             if format == :clap
                 path, id = clap_test_bundle(), "ap.gain"
             end
-            open_live(path; format, plugin_id = id, channels, block_size = 32, library = lib) do s
+            open_live(path; format, plugin_id = id, channels, block_size = 32) do s
                 @test try_write!(s, ones(Float32, 32channels); events = [LiveEvent(; value)])
                 start!(s)
                 close_offline = format == :clap ? clap_close! : format == :lv2 ? lv2_close! : vst3_close!
