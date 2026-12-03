@@ -17,6 +17,7 @@ struct isolation_host {
     int (*process)(struct isolation_buffers *, const struct request *);
     void (*close)(void);
     const char *(*last_error)(void);
+    int (*vst3_graph_query)(struct vst3_graph_data *, uint32_t);
 };
 
 static int isolation_worker_main(int argc, char **argv, const struct isolation_host *host) {
@@ -44,6 +45,10 @@ static int isolation_worker_main(int argc, char **argv, const struct isolation_h
             break;
         case PROCESS:
             value = host->process(audio, &request);
+            break;
+        case VST3_GRAPH_QUERY:
+            if (!host->vst3_graph_query) return EXIT_FAILURE;
+            value = host->vst3_graph_query(&audio->vst3, request.vst3_query);
             break;
         case CLOSE:
             host->close();

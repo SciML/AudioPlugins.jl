@@ -18,6 +18,9 @@
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
 #include "public.sdk/source/vst/vstparameters.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#ifdef AP_TEST_VST3_GRAPH_CLOCK
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+#endif
 #include "pluginterfaces/vst/vstspeaker.h"
 
 #include <cstring>
@@ -96,6 +99,14 @@ class ApGain : public ApEffect {
 public:
     static FUnknown *createInstance(void *) { return (IAudioProcessor *)new ApGain; }
     static const FUID cid;
+#ifdef AP_TEST_VST3_GRAPH_CLOCK
+    tresult PLUGIN_API process(ProcessData &data) SMTG_OVERRIDE {
+        tresult result = ApEffect::process(data);
+        if (result == kResultOk && data.processContext && data.numOutputs > 0 && data.numSamples > 0)
+            data.outputs[0].channelBuffers32[0][0] = (float)data.processContext->projectTimeSamples;
+        return result;
+    }
+#endif
 protected:
     void addParams() SMTG_OVERRIDE {
 #ifdef AP_TEST_EXTRA_PARAMS

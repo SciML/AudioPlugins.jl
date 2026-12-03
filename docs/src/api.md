@@ -57,6 +57,9 @@ in [Isolated CLAP hosting](@ref).
 the functions [`vst3_scan_isolated`](@ref) and [`vst3_process!`](@ref) are
 documented in [Isolated VST3 hosting](@ref).
 
+[`build_vst3_graph_isolation!`](@ref) is documented in
+[Isolated VST3 in generated graphs](@ref).
+
 ## Experimental native live hosting
 
 ```@docs
