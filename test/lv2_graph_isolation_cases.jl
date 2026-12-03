@@ -25,9 +25,9 @@ const GRAPH_LIBRARY = GRAPH_BUILD.library
         )
         samples = [
             ccall(
-                    (:lv2_out_sample_for, GRAPH_LIBRARY), Cdouble,
-                    (Cdouble, Cdouble, Cdouble, Cdouble), graph, output, frame, 0
-                ) for frame in 0:3
+                (:lv2_out_sample_for, GRAPH_LIBRARY), Cdouble,
+                (Cdouble, Cdouble, Cdouble, Cdouble), graph, output, frame, 0
+            ) for frame in 0:3
         ]
         @test samples == [0.5, 0.0, 0.0, 0.0]
         token = lv2_fill!(normal, INPUT)
