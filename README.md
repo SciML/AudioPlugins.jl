@@ -482,9 +482,9 @@ deactivates the others (a sidechain input, event buses); no editor is ever creat
 ## Known limits
 
 - **The default host runs third-party code in-process.** A plugin that segfaults takes
-  the Julia process down with it. [Opt-in process isolation](#opt-in-clap-process-isolation)
-  covers offline CLAP calls from Julia on x86_64 Linux. Its worker shares the caller's
-  privileges.
+  the Julia process down with it. Opt-in [CLAP](#opt-in-clap-process-isolation) and
+  [LV2](docs/src/hosting.md#isolated-lv2-hosting) workers contain crashes during
+  offline calls from Julia on x86_64 Linux. The workers share the caller's privileges.
 - **The synchronous offline hosts do not provide realtime discipline.** CLAP and VST3 alike
   ask a host to keep an audio thread that never blocks and never allocates (VST3 additionally distinguishes
   the main thread from the processing thread; the synchronous offline host calls everything from whichever

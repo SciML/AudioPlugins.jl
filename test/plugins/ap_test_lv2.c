@@ -10,9 +10,21 @@
  *   urn:audioplugins:test:merge      ports: 0 in0, 1 in1, 2 out
  *   urn:audioplugins:test:sidegain   ports: 0 in, 1 side (isSideChain), 2 out
  */
+#ifdef AP_TEST_LV2_ISOLATION
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "../../csrc/vendor/lv2/core/lv2.h"
 #include <stdlib.h>
 #include <string.h>
+#ifdef AP_TEST_LV2_ISOLATION
+#include <signal.h>
+#include <time.h>
+
+static int isolation_fault(const char *stage) {
+    const char *fault = getenv("AP_LV2_TEST_FAULT");
+    return fault && strcmp(fault, stage) == 0;
+}
+#endif
 
 #define LOOKAHEAD 16
 
@@ -31,6 +43,12 @@ typedef struct {
 static LV2_Handle instantiate(const LV2_Descriptor *d, double rate,
                               const char *bundle, const LV2_Feature *const *f) {
     (void)d; (void)rate; (void)bundle; (void)f;
+#ifdef AP_TEST_LV2_ISOLATION
+    if (isolation_fault("open")) _Exit(86);
+    const char *required_path = getenv("AP_LV2_TEST_REQUIRE_PATH");
+    const char *loader_path = getenv("LD_LIBRARY_PATH");
+    if (required_path && (!loader_path || !strstr(loader_path, required_path))) _Exit(87);
+#endif
     return calloc(1, sizeof(inst_t));
 }
 static void cleanup(LV2_Handle h) { free(h); }
@@ -57,9 +75,18 @@ static void activate_reset(LV2_Handle h) {
     s->pos = 0;
     if (s->latency) *s->latency = (float)LOOKAHEAD;
 }
-static void deactivate(LV2_Handle h) { (void)h; }
+static void deactivate(LV2_Handle h) {
+    (void)h;
+#ifdef AP_TEST_LV2_ISOLATION
+    if (isolation_fault("close")) _Exit(86);
+#endif
+}
 
 static void run_gain(LV2_Handle h, uint32_t n) {
+#ifdef AP_TEST_LV2_ISOLATION
+    if (isolation_fault("process")) raise(SIGABRT);
+    if (isolation_fault("timeout")) nanosleep(&(const struct timespec){ .tv_sec = 30 }, NULL);
+#endif
     inst_t *s = (inst_t *)h;
     if (!s->in || !s->out) return;
     float g = s->ctrl ? *s->ctrl : 1.0f;

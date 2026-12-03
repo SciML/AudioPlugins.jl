@@ -1,0 +1,108 @@
+export IsolatedLv2Instance, IsolatedLv2Error, lv2_process!
+
+const _LV2_ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
+
+function _lv2_isolation_build()
+    library = lv2_lib_path()
+    search_path = dirname(library) * ":" * LV2Host_jll.LIBPATH[]
+    options = [library, "-Xlinker", "-rpath-link", "-Xlinker", search_path, "-lm"]
+    return _isolation_build(_LV2_ISOLATION_BUILD, "LV2", "lv2_isolation", String[], options; library_path = search_path)
+end
+
+"""
+    IsolatedLv2Error <: Exception
+
+Failure of an isolated LV2 operation. `operation` is `:start`, `:open`,
+`:process`, or `:close`. `reason` is `:worker_exit`, `:timeout`, `:ipc_error`,
+or `:host_error`. `exit_code` and `signal` report the worker's exit or signal
+when available. `detail` holds an available host or transport diagnostic.
+"""
+struct IsolatedLv2Error <: Exception
+    operation::Symbol
+    reason::Symbol
+    exit_code::Union{Nothing, Int}
+    signal::Union{Nothing, Int}
+    detail::String
+end
+
+Base.showerror(io::IO, err::IsolatedLv2Error) = _show_isolation_error(io, err, "LV2")
+
+"""
+    IsolatedLv2Instance(lv2_path; uri = "", sample_rate = 48000,
+                        block_size = 512, channels = 1, timeout = 5)
+    IsolatedLv2Instance(f::Function, lv2_path; kwargs...)
+
+Open an offline LV2 plugin in a dedicated worker. Use an LV2 search path
+from [`lv2_default_path`](@ref), or pass `""` to use lilv's default search
+path. An empty `uri` selects the first descriptor for the search path.
+Relative search directories are resolved from the caller's working directory.
+Use absolute directories for path entries that start with a tilde or
+environment-variable expansion.
+Process complete interleaved audio blocks with [`lv2_process!`](@ref).
+
+Commands on an instance are serialized and `timeout` gives each command a
+deadline in seconds. A worker or host failure discards state and throws
+[`IsolatedLv2Error`](@ref). Open a fresh instance to retry. The do-block form
+closes the instance on return or exception. Otherwise call [`lv2_close!`](@ref)
+from a `finally` block.
+
+Uses the registered LV2 host library and the same platform, compiler, and
+direct-worker cleanup requirements as [`IsolatedClapInstance`](@ref).
+"""
+mutable struct IsolatedLv2Instance <: _IsolatedInstance
+    const build::_ClapIsolationBuild
+    const lock::ReentrantLock
+    native::Ptr{Cvoid}
+    const timeout::Cint
+    const samples::Int
+    const param_ids::Set{UInt32}
+end
+
+_isolation_error_type(::IsolatedLv2Instance) = IsolatedLv2Error
+_isolation_format(::IsolatedLv2Instance) = "LV2"
+
+function _isolation_lv2_path(path)
+    entries = split(path, LV2_PATH_SEP)
+    relative(entry) = !isempty(entry) && !isabspath(entry) && !occursin(r"^(?:~(?:/|$)|\$[A-Z0-9_])", entry)
+    any(relative, entries) || return path
+    directory = pwd()
+    resolved = map(entries) do entry
+        relative(entry) ? joinpath(directory, entry) : entry
+    end
+    return join(resolved, LV2_PATH_SEP)
+end
+
+function IsolatedLv2Instance(
+        lv2_path::AbstractString; uri::AbstractString = "", sample_rate::Real = 48000,
+        block_size::Integer = 512, channels::Integer = 1, timeout::Real = 5
+    )
+    _require_isolation_platform("LV2")
+    rate, frames, host_channels = _isolation_config(sample_rate, block_size, channels)
+    deadline = _isolation_timeout(timeout)
+    occursin('\0', lv2_path) && throw(ArgumentError("LV2 search path contains a NUL"))
+    occursin('\0', uri) && throw(ArgumentError("LV2 plugin URI contains a NUL"))
+    path = _isolation_lv2_path(lv2_path)
+    build = _lv2_isolation_build()
+    return _open_isolation(build, path, uri, rate, frames, host_channels, deadline, IsolatedLv2Error, "LV2") do native, ids
+        IsolatedLv2Instance(build, ReentrantLock(), native, deadline, frames * host_channels, ids)
+    end
+end
+
+IsolatedLv2Instance(f::Function, path::AbstractString; kwargs...) = _with_isolation(f, IsolatedLv2Instance(path; kwargs...))
+lv2_close!(instance::IsolatedLv2Instance) = _close_isolation_instance(instance)
+lv2_is_open(instance::IsolatedLv2Instance) = _isolation_is_open(instance)
+
+"""
+    lv2_process!(instance::IsolatedLv2Instance, samples; params = ()) -> Vector{Float64}
+
+Advance an isolated LV2 instance by one block and return the processed
+samples. Supply `block_size * channels` finite samples in the Float32 range,
+interleaved by frame. `params` contains up to 64 unique `port_index => value`
+pairs for the plugin's control input ports. Values must be finite and fit in
+Float32. Updates take effect at the block boundary and persist across blocks.
+
+Invalid input throws before sending a command. A host or worker failure
+throws [`IsolatedLv2Error`](@ref) and closes the instance.
+"""
+lv2_process!(instance::IsolatedLv2Instance, samples::AbstractVector{<:Real}; params = ()) =
+    _process_isolation(instance, samples, params, floatmax(Float32))

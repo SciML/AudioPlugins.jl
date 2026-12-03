@@ -35,8 +35,9 @@ run_qa(
                 # trips on 1.11, which `julia = "1.10"` obliges us to support.
                 :parse,
                 # The JLL interface JLLWrappers generates. Every JLL has these and no
-                # JLL declares them `public`.
-                :is_available, :libclap_host_path, :liblv2_host_path, :libvst3_host_path,
+                # JLL declares them `public`. BinaryBuilder documents LIBPATH at
+                # https://docs.binarybuilder.org/stable/jll/#The-wrappers.
+                :is_available, :libclap_host_path, :liblv2_host_path, :libvst3_host_path, :LIBPATH,
                 # JuliaC's rpath constants, which any caller of `LinkRecipe` has to
                 # name; not declared `public` in JuliaC.
                 :RPATH_BUNDLE, :RPATH_JULIA,
