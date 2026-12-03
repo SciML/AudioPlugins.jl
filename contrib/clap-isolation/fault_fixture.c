@@ -3,6 +3,7 @@
 #undef clap_entry
 
 #include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 
 static bool fault_is(const char *stage) {
@@ -36,7 +37,29 @@ static bool fault_plugin_init(const clap_plugin_t *plugin) {
 static clap_process_status fault_process(const clap_plugin_t *plugin, const clap_process_t *process) {
     trigger_fault("processing");
     trigger_fault("hang");
+    if (fault_is("processing-signal")) raise(SIGSEGV);
+    if (fault_is("processing-second") && process->steady_time > 0) _Exit(86);
     if (fault_is("process-error")) return CLAP_PROCESS_ERROR;
+    if (fault_is("process-error-second") && process->steady_time == 4) return CLAP_PROCESS_ERROR;
+    if (fault_is("steady-time")) {
+        clap_process_status status = plug_process(plugin, process);
+        if (status != CLAP_PROCESS_ERROR)
+            process->audio_outputs[0].data32[0][0] = (float)process->steady_time;
+        return status;
+    }
+    if (fault_is("event-count")) {
+        clap_process_status status = plug_process(plugin, process);
+        if (status == CLAP_PROCESS_ERROR) return status;
+        const clap_input_events_t *events = process->in_events;
+        float *samples = process->audio_outputs[0].data32[0];
+        uint32_t count = events->size(events);
+        samples[0] = (float)count;
+        for (uint32_t i = 0; i < count && i + 1 < process->frames_count; i++) {
+            const clap_event_param_value_t *event = (const clap_event_param_value_t *)events->get(events, i);
+            samples[i + 1] = (float)event->value;
+        }
+        return status;
+    }
     puts("fixture wrote to stdout during processing");
     fflush(stdout);
     return plug_process(plugin, process);

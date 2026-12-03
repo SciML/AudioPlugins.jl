@@ -41,6 +41,8 @@
 
 #if defined(_WIN32) && defined(CLAP_HOST_BUILD)
 #define CLAP_HOST_API __declspec(dllexport)
+#elif defined(CLAP_GRAPH_ISOLATION)
+#define CLAP_HOST_API __attribute__((visibility("default")))
 #else
 #define CLAP_HOST_API
 #endif
@@ -353,6 +355,14 @@ CLAP_HOST_API double clap_out_valid(double dep);
 CLAP_HOST_API double clap_host_open_instance(const char *path, const char *plugin_id,
                                double sample_rate, double block_size, double channels);
 CLAP_HOST_API void clap_host_close_instance(double handle);
+
+/* Open a worker-backed instance in the source-built graph isolation library.
+ * The worker and bundle paths are absolute. timeout_ms bounds each command.
+ * Returns an instance handle or NaN. Use the same _for operators and close
+ * function as for other instance handles. */
+CLAP_HOST_API double clap_host_open_isolated_instance(
+    const char *worker, const char *path, const char *plugin_id, double sample_rate,
+    double block_size, double channels, int timeout_ms);
 
 /* Copy a current output block into another instance's input and return its
  * input token. Requires matching sample rate, block size and host channels;

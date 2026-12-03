@@ -525,6 +525,53 @@ clap_scan_isolated
 clap_process!
 ```
 
+## Isolated CLAP in generated graphs
+
+[`build_clap_graph_isolation!`](@ref) builds a host library and a companion
+worker for offline generated graphs on x86_64 Linux. The graph binds
+the same named scalar-double `clap_*_for` symbols to the returned library.
+At setup, the driver selects isolation by opening the handle with
+`clap_host_open_isolated_instance`. The library also accepts ordinary
+handles from `clap_host_open_instance`, including in the same graph.
+
+```julia
+using AudioPlugins
+
+const GRAPH_HOST = build_clap_graph_isolation!("build")
+const GRAPH_LIBRARY = GRAPH_HOST.library
+
+open_effect(bundle) = ccall(
+    (:clap_host_open_isolated_instance, GRAPH_LIBRARY), Cdouble,
+    (Cstring, Cstring, Cstring, Cdouble, Cdouble, Cdouble, Cint),
+    GRAPH_HOST.worker, abspath(bundle), "ap.gain", 48000, 512, 1, 2000,
+)
+
+process_effect(handle, token, gain) = ccall(
+    (:clap_process_for, GRAPH_LIBRARY), Cdouble,
+    (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
+    handle, token, 0, gain, -1, 0, -1, 0, -1, 0,
+)
+```
+
+Bind input, parameter, output and close calls to the same `GRAPH_LIBRARY`.
+Drivers pass absolute worker and bundle paths at open. Open or process
+failure returns `NaN`. Read `clap_host_last_error()` from the graph library
+immediately for the diagnostic. A failed worker invalidates its output
+tokens. Call `clap_host_close_instance` to release the handle and open a
+new handle to retry. An in-process effect discards its output after a failed
+block and can process again. Serialize calls across handles.
+
+Each block has room for 64 chained parameter events and four inline events.
+Resetting diagnostic counters leaves the plugin's sample clock intact.
+
+Standalone C graphs can include `csrc/clap_host.h` and link against the
+returned library path. The default Julia `clp_*` wrappers use the package's
+in-process JLL. A generated graph chooses its host library at compile time.
+
+```@docs
+build_clap_graph_isolation!
+```
+
 ## Isolated LV2 hosting
 
 Use [`IsolatedLv2Instance`](@ref) to initialize and process one offline LV2

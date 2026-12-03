@@ -170,8 +170,8 @@ struct result exchange(struct worker *worker, struct request request, int timeou
     return result;
 }
 
-static int command(struct worker *worker, struct request request, int timeout_ms, int maximum,
-                   struct isolation_status *status, char *error) {
+int isolation_command(struct worker *worker, struct request request, int timeout_ms, int maximum,
+                      struct isolation_status *status, char *error) {
     struct result result = exchange(worker, request, timeout_ms);
     *status = (struct isolation_status){ .outcome = result.outcome, .exit_code = -1 };
     error[0] = '\0';
@@ -208,8 +208,8 @@ struct worker *clap_isolation_start(const char *executable, const char *bundle, 
 
 int clap_isolation_scan(struct worker *worker, int timeout_ms, struct descriptor *descriptors,
                         struct isolation_status *status, char *error) {
-    int count = command(worker, (struct request){ .operation = SCAN }, timeout_ms,
-                        CLAP_ISOLATION_MAX_DESCRIPTORS, status, error);
+    int count = isolation_command(worker, (struct request){ .operation = SCAN }, timeout_ms,
+                                  CLAP_ISOLATION_MAX_DESCRIPTORS, status, error);
     if (count > 0) memcpy(descriptors, worker->audio->descriptors, (size_t)count * sizeof *descriptors);
     return count;
 }
@@ -218,7 +218,7 @@ int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t fram
                         int timeout_ms, uint32_t *ids, struct isolation_status *status, char *error) {
     struct request request = { .operation = OPEN, .frames = frames, .channels = channels,
                                .sample_rate = sample_rate };
-    int count = command(worker, request, timeout_ms, ISOLATION_MAX_PARAMS, status, error);
+    int count = isolation_command(worker, request, timeout_ms, ISOLATION_MAX_PARAMS, status, error);
     if (count >= 0) {
         worker->samples = frames * channels;
         memcpy(ids, worker->audio->parameter_ids, (size_t)count * sizeof *ids);
@@ -238,13 +238,13 @@ int clap_isolation_process(struct worker *worker, const double *input, double *o
     memcpy(worker->audio->input, input, samples * sizeof *input);
     if (n_updates) memcpy(worker->audio->updates, updates, n_updates * sizeof *updates);
     struct request request = { .operation = PROCESS, .n_updates = n_updates };
-    int result = command(worker, request, timeout_ms, 0, status, error);
+    int result = isolation_command(worker, request, timeout_ms, 0, status, error);
     if (result == 0) memcpy(output, worker->audio->output, samples * sizeof *output);
     return result;
 }
 
 int clap_isolation_close(struct worker *worker, int timeout_ms, struct isolation_status *status, char *error) {
-    return command(worker, (struct request){ .operation = CLOSE }, timeout_ms, 0, status, error);
+    return isolation_command(worker, (struct request){ .operation = CLOSE }, timeout_ms, 0, status, error);
 }
 
 int clap_isolation_dispose(struct worker *worker) {

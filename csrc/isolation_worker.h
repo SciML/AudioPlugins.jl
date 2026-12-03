@@ -17,6 +17,7 @@ struct isolation_host {
     int (*process)(struct isolation_buffers *, const struct request *);
     void (*close)(void);
     const char *(*last_error)(void);
+    int (*graph_command)(struct isolation_buffers *, const struct request *);
 };
 
 static int isolation_worker_main(int argc, char **argv, const struct isolation_host *host) {
@@ -50,7 +51,9 @@ static int isolation_worker_main(int argc, char **argv, const struct isolation_h
             value = 0;
             break;
         default:
-            return EXIT_FAILURE;
+            if (!host->graph_command) return EXIT_FAILURE;
+            value = host->graph_command(audio, &request);
+            break;
         }
         if (value < 0) snprintf(audio->error, sizeof audio->error, "%s", host->last_error());
         if (send(control, &value, sizeof value, MSG_NOSIGNAL) != sizeof value) return EXIT_FAILURE;
