@@ -1,9 +1,63 @@
 export IsolatedVst3Instance, IsolatedVst3Error, vst3_scan_isolated, vst3_process!
+export build_vst3_graph_isolation!
 
 const _VST3_ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
 
 _vst3_isolation_build() =
     _isolation_jll_build(_VST3_ISOLATION_BUILD, "VST3", "vst3_isolation", vst3_lib_path(), VST3Host_jll.LIBPATH[])
+
+"""
+    build_vst3_graph_isolation!(directory, sdk_root) -> (; library, worker)
+
+Build a host library and worker for generated VST3 graphs on x86_64 Linux.
+Bind the named scalar-double VST3 operators to `library`. A driver opens a
+worker-backed handle with `vst3_host_open_isolated_instance` and passes it to
+the graph. Use [`vst3_test_bundle`](@ref)'s SDK directory or
+`(include_dir, lib_dir)` layout with position-independent SDK libraries.
+
+Requires C and C++ compilers and the Linux requirements of
+[`IsolatedVst3Instance`](@ref). Keep the host library and worker together.
+"""
+function build_vst3_graph_isolation!(directory::AbstractString, sdk_root)
+    Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu") ||
+        throw(ArgumentError("VST3 graph isolation requires x86_64 Linux with glibc"))
+    cc, cxx = _c_compiler(), _cxx_compiler()
+    (cc === nothing || cxx === nothing) && error("VST3 graph isolation requires C and C++ compilers")
+    sdk, libraries = sdk_root isa Tuple ? sdk_root : (sdk_root, joinpath(sdk_root, "lib"))
+    sdk, libraries = abspath(sdk), abspath(libraries)
+    output = mktempdir(mkpath(abspath(directory)); prefix = "vst3-graph-", cleanup = false)
+    try
+        native = dirname(VST3_SRC)
+        hosting = joinpath(sdk, "public.sdk", "source", "vst", "hosting")
+        utilities = joinpath(sdk, "public.sdk", "source", "vst", "utility")
+        common = joinpath(sdk, "public.sdk", "source", "common")
+        client = joinpath(output, "isolation_client.o")
+        library = joinpath(output, "libvst3_graph_isolation.so")
+        worker = joinpath(output, "vst3-graph-isolation-worker")
+        _run_build(
+            `$cc -std=gnu11 -O2 -DVST3_GRAPH_ISOLATION -fPIC -fvisibility=hidden -c -o $client $(joinpath(native, "clap_isolation_client.c"))`,
+            "VST3 graph isolation client"
+        )
+        _run_build(
+            `$cxx -std=c++17 -O2 -DRELEASE=1 -DVST3_GRAPH_ISOLATION -fPIC -fvisibility=hidden -I$sdk
+                  -shared -Wl,-z,defs,--exclude-libs,ALL,-soname,libvst3_graph_isolation.so -o $library
+                  $VST3_SRC $client $hosting/module_linux.cpp $hosting/plugprovider.cpp
+                  $utilities/stringconvert.cpp $common/commonstringconvert.cpp
+                  -L$libraries -lsdk_hosting -lsdk_common -lsdk -lbase -lpluginterfaces -pthread -ldl -lm`,
+            "VST3 graph isolation host"
+        )
+        _run_build(
+            `$cc -std=gnu11 -O2 -DVST3_GRAPH_WORKER -o $worker $(joinpath(native, "vst3_isolation_worker.c"))
+                 $library -Wl,-rpath,\$ORIGIN -lm`,
+            "VST3 graph isolation worker"
+        )
+        rm(client)
+        return (; library, worker)
+    catch
+        rm(output; recursive = true, force = true)
+        rethrow()
+    end
+end
 
 """
     IsolatedVst3Error <: Exception

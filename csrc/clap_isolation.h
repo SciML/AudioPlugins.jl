@@ -12,11 +12,14 @@
 #define CLAP_ISOLATION_CONTROL_FD 3
 #define CLAP_ISOLATION_MEMORY_FD 4
 
-enum operation { SCAN, OPEN, PROCESS, CLOSE };
+enum operation { SCAN, OPEN, PROCESS, CLOSE, VST3_GRAPH_QUERY };
 
 struct request {
     uint32_t operation;
-    uint32_t frames;
+    union {
+        uint32_t frames;
+        uint32_t vst3_query;
+    };
     uint32_t channels;
     uint32_t n_updates;
     double sample_rate;
@@ -33,6 +36,27 @@ struct descriptor {
     char category[CLAP_HOST_DESC_STR];
 };
 
+#define VST3_GRAPH_TEXT_BYTES 512
+
+struct vst3_graph_parameter {
+    double min, max, initial, initial_normalized, steps;
+    uint32_t readonly, bypass;
+    char name[VST3_GRAPH_TEXT_BYTES], units[VST3_GRAPH_TEXT_BYTES];
+};
+
+enum vst3_graph_query {
+    VST3_GRAPH_VALUE, VST3_GRAPH_PLAIN, VST3_GRAPH_NORMALIZED,
+    VST3_GRAPH_LATENCY, VST3_GRAPH_RESTARTS, VST3_GRAPH_EDITS, VST3_GRAPH_RESET_COUNTERS
+};
+
+struct vst3_graph_data {
+    struct descriptor descriptor;
+    int64_t index;
+    uint32_t audio_inputs, audio_outputs;
+    struct vst3_graph_parameter parameters[ISOLATION_MAX_PARAMS];
+    double id, value, result;
+};
+
 struct isolation_buffers {
     double input[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
     double output[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
@@ -40,6 +64,7 @@ struct isolation_buffers {
     uint32_t parameter_ids[ISOLATION_MAX_PARAMS];
     struct parameter_update updates[ISOLATION_MAX_PARAMS];
     char error[CLAP_ISOLATION_ERROR_BYTES];
+    struct vst3_graph_data vst3;
 };
 
 struct worker {
@@ -69,7 +94,14 @@ struct isolation_status {
     int32_t signal;
 };
 
+int isolation_command(struct worker *worker, struct request request, int timeout_ms, int maximum,
+                      struct isolation_status *status, char *error);
+
+#ifdef VST3_GRAPH_ISOLATION
+#define CLAP_ISOLATION_API __attribute__((visibility("hidden")))
+#else
 #define CLAP_ISOLATION_API __attribute__((visibility("default")))
+#endif
 
 CLAP_ISOLATION_API struct worker *clap_isolation_start(const char *executable, const char *bundle, const char *plugin_id,
                                     char *error);
