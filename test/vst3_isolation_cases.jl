@@ -93,7 +93,8 @@ end
     for (operation, stop, reason) in ((:process, "KILL", :worker_exit), (:process, "STOP", :timeout), (:close, "KILL", :worker_exit))
         worker = IsolatedVst3Instance(bundle; class_id = GAIN, block_size = length(INPUT), timeout = 2)
         try
-            pid = only(setdiff(resources().children, before.children))
+            child = only(setdiff(resources().children, before.children))
+            pid = Sys.isapple() ? only(macos_children(child)) : child
             run(`kill -s $stop $pid`)
             expect_failure(operation, reason; signal = 9) do
                 operation === :close ? vst3_close!(worker) : vst3_process!(worker, INPUT)

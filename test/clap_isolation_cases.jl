@@ -7,6 +7,14 @@ const FIXTURE_MODE = "AP_CLAP_TEST_FAULT"
 
 include("isolation_resources.jl")
 
+process_state(pid) = strip(read(ignorestatus(`/bin/ps -o state= -p $pid`), String))
+function retired(pid)
+    state = process_state(pid)
+    return isempty(state) || startswith(state, "Z")
+end
+signal_process(pid, signal) = success(run(ignorestatus(`/bin/kill -$signal $pid`)))
+
+
 function expect_failure(f, operation, reason; exit_code = nothing, signal = nothing)
     result = try
         f()
@@ -158,7 +166,7 @@ end
 
         @testset "inherited descriptors" begin
             open(src) do file
-                parent_fd = ccall(:fcntl, Cint, (Cint, Cint, Cint), fd(file), 0, 64)
+                parent_fd = ccall(:fcntl, Cint, (Cint, Cint, Cint...), fd(file), 0, 64)
                 @test parent_fd >= 64
                 try
                     withenv("AP_CLAP_TEST_PARENT_FD" => string(parent_fd)) do
@@ -216,6 +224,56 @@ end
 
         @testset "failure, cleanup and recovery" begin
             before = resources()
+            if Sys.isapple()
+                IsolatedClapInstance(fixture) do host
+                    @test clap_is_open(host)
+                    @test length(resources().children) == length(before.children) + 1
+                end
+                @test resources() == before
+                withenv(FIXTURE_MODE => "descendant") do
+                    IsolatedClapInstance(fixture; block_size = length(INPUT), timeout = 1) do host
+                        expect_failure(:process, :worker_exit; exit_code = 86) do
+                            clap_process!(host, INPUT)
+                        end
+                        @test !clap_is_open(host)
+                    end
+                end
+                @test resources() == before
+                for signal in ("STOP", "KILL")
+                    withenv(FIXTURE_MODE => "hang") do
+                        IsolatedClapInstance(fixture; block_size = length(INPUT), timeout = 0.5) do host
+                            monitor = only(setdiff(macos_children(getpid()), before.children))
+                            worker = only(macos_children(monitor))
+                            @test signal_process(monitor, signal)
+                            try
+                                if signal == "STOP"
+                                    @test timedwait(() -> startswith(process_state(monitor), "T"), 5) == :ok
+                                end
+                                elapsed = @elapsed detail = expect_failure(:process, :ipc_error) do
+                                    clap_process!(host, INPUT)
+                                end
+                                @test !isempty(detail)
+                                @test elapsed < 5
+                                @test !clap_is_open(host)
+                                @test timedwait(() -> retired(worker), 5) == :ok
+                                if signal == "STOP" && (
+                                        startswith(detail, "retire worker monitor without an audit token") ||
+                                            startswith(detail, "signal worker monitor by audit token")
+                                    )
+                                    @test startswith(process_state(monitor), "T")
+                                    @test signal_process(monitor, "CONT")
+                                end
+                                @test timedwait(() -> !(monitor in macos_children(getpid())), 5) == :ok
+                            finally
+                                if signal == "STOP" && monitor in macos_children(getpid())
+                                    signal_process(monitor, "KILL")
+                                end
+                            end
+                        end
+                    end
+                    @test timedwait(() -> resources() == before, 5) == :ok
+                end
+            end
             withenv(FIXTURE_MODE => "discovery") do
                 expect_failure(:scan, :worker_exit; exit_code = 86) do
                     clap_scan_isolated(fixture)

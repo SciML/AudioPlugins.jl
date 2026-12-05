@@ -5,6 +5,9 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#ifdef __APPLE__
+#include <mach/message.h>
+#endif
 
 #define CLAP_ISOLATION_MAX_DESCRIPTORS 4096
 #define ISOLATION_MAX_PARAMS 256
@@ -72,7 +75,13 @@ struct isolation_buffers {
 
 struct worker {
     pid_t pid;
-    int pidfd;
+    int observer;
+#ifdef __APPLE__
+    int stop;
+    int report;
+    audit_token_t monitor_token;
+    int (*signal_monitor)(audit_token_t *, int);
+#endif
     int control;
     struct isolation_buffers *audio;
     uint32_t samples;
@@ -85,6 +94,7 @@ struct result {
     int64_t value;
     int wait_status;
     int cleanup_error;
+    const char *failure_phase;
 };
 
 #define CLAP_ISOLATION_PRIVATE __attribute__((visibility("hidden")))

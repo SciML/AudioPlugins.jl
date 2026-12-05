@@ -4,6 +4,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -21,6 +22,15 @@ static void trigger_fault(const char *stage) {
     fflush(stdout);
     if (strcmp(stage, "hang") == 0) {
         for (;;) pause();
+    }
+    if (strcmp(stage, "descendant") == 0) {
+        pid_t child = fork();
+        if (child < 0) _Exit(89);
+        if (child == 0) {
+            struct timespec span = { .tv_sec = 3 };
+            nanosleep(&span, NULL);
+            _Exit(0);
+        }
     }
     _Exit(86);
 }
@@ -40,6 +50,7 @@ static bool fault_plugin_init(const clap_plugin_t *plugin) {
 static clap_process_status fault_process(const clap_plugin_t *plugin, const clap_process_t *process) {
     trigger_fault("processing");
     trigger_fault("hang");
+    trigger_fault("descendant");
     if (fault_is("processing-signal")) {
 #ifdef __linux__
         /* Keep the deliberate fault independent of the system core-dump helper. */
