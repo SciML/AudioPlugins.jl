@@ -619,7 +619,8 @@ Use `lv2_host_close_instance` to release the handle and open a fresh handle
 to retry. Serialize calls across handles.
 
 Standalone C graphs can include `csrc/lv2_host.h` and link to the returned
-library. Keep the companion worker and the registered LV2/lilv artifacts
+library. The graph library records the registered Lilv libraries and their
+search paths. Keep the companion worker and the registered LV2/Lilv artifacts
 available while the graph runs. The package's ordinary Julia operators use
 the registered in-process host.
 

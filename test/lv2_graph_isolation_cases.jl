@@ -48,7 +48,8 @@ end
         path = lv2_default_path(lv2_test_bundle())
         midi_path = lv2_default_path(lv2_midi_test_bundle(; force = true))
         teardown = joinpath(directory, "atom-teardown")
-        run(`$cc -std=gnu11 -O2 -Wall -Wextra -Werror -o $probe $probe_source $GRAPH_LIBRARY -lm`)
+        link = `$cc -std=gnu11 -O2 -Wall -Wextra -Werror -o $probe $probe_source $GRAPH_LIBRARY -lm`
+        run(addenv(link, "LD_LIBRARY_PATH" => nothing))
         command = addenv(`$probe $(GRAPH_BUILD.worker) $path $fault_path $midi_path $teardown`, "LD_LIBRARY_PATH" => nothing)
         @test success(run(ignorestatus(command)))
     end
