@@ -51,6 +51,12 @@ in [Isolated CLAP hosting](@ref).
 [`IsolatedLv2Instance`](@ref), [`IsolatedLv2Error`](@ref), and
 [`lv2_process!`](@ref) are documented in [Isolated LV2 hosting](@ref).
 
+## Offline VST3 isolation
+
+[`IsolatedVst3Instance`](@ref), [`IsolatedVst3Error`](@ref), and
+the functions [`vst3_scan_isolated`](@ref) and [`vst3_process!`](@ref) are
+documented in [Isolated VST3 hosting](@ref).
+
 ## Experimental native live hosting
 
 ```@docs

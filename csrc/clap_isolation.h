@@ -12,6 +12,7 @@
 #endif
 
 #define CLAP_ISOLATION_MAX_DESCRIPTORS 4096
+#define ISOLATION_MAX_PARAMS 256
 #define CLAP_ISOLATION_ERROR_BYTES 512
 #define CLAP_ISOLATION_CONTROL_FD 3
 #define CLAP_ISOLATION_MEMORY_FD 4
@@ -34,14 +35,15 @@ struct parameter_update {
 struct descriptor {
     char id[CLAP_HOST_DESC_STR];
     char name[CLAP_HOST_DESC_STR];
+    char category[CLAP_HOST_DESC_STR];
 };
 
 struct isolation_buffers {
     double input[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
     double output[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
     struct descriptor descriptors[CLAP_ISOLATION_MAX_DESCRIPTORS];
-    uint32_t parameter_ids[CLAP_HOST_MAX_PARAMS];
-    struct parameter_update updates[CLAP_HOST_MAX_PARAMS];
+    uint32_t parameter_ids[ISOLATION_MAX_PARAMS];
+    struct parameter_update updates[ISOLATION_MAX_PARAMS];
     char error[CLAP_ISOLATION_ERROR_BYTES];
 };
 
@@ -95,6 +97,10 @@ struct isolation_status {
 
 CLAP_ISOLATION_API struct worker *clap_isolation_start(const char *executable, const char *bundle, const char *plugin_id,
                                     char *error);
+#ifdef _WIN32
+CLAP_ISOLATION_API struct worker *clap_isolation_start_with_library_path(const char *executable, const char *bundle,
+                                    const char *plugin_id, const char *library_path, char *error);
+#endif
 CLAP_ISOLATION_API int clap_isolation_scan(struct worker *worker, int timeout_ms, struct descriptor *descriptors,
                         struct isolation_status *status, char *error);
 CLAP_ISOLATION_API int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t frames, uint32_t channels,

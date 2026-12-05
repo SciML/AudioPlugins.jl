@@ -1,14 +1,16 @@
 export IsolatedClapInstance, IsolatedClapError, clap_scan_isolated, clap_process!
 
 const _ISOLATION_DESCRIPTOR_BYTES = 256
+const _ISOLATION_DESCRIPTOR_FIELDS = 3
 const _ISOLATION_MAX_DESCRIPTORS = 4096
-const _ISOLATION_MAX_PARAMS = 64
+const _ISOLATION_MAX_PARAMS = 256
 const _ISOLATION_MAX_BLOCK = 8192
 const _ISOLATION_ERROR_BYTES = 512
 
 struct _ClapIsolationBuild
     executable::String
     library::Ptr{Cvoid}
+    library_path::Union{Nothing, String}
 end
 
 const _ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
@@ -16,10 +18,9 @@ const _ISOLATION_BUILD_LOCK = ReentrantLock()
 
 function _require_isolation_platform(format = "CLAP")
     linux = Sys.islinux() && endswith(Sys.MACHINE, "-gnu")
-    windows = Sys.iswindows() && format == "CLAP"
+    windows = Sys.iswindows()
     if Sys.ARCH !== :x86_64 || !(linux || windows)
-        platforms = format == "CLAP" ? "x86_64 Linux with glibc or x86_64 Windows" : "x86_64 Linux with glibc"
-        throw(ArgumentError("$format isolation requires $platforms"))
+        throw(ArgumentError("$format isolation requires x86_64 Linux with glibc or x86_64 Windows"))
     end
     return nothing
 end
@@ -48,8 +49,9 @@ function _isolation_build(cache, format, scratch, sources, options; library_path
                 `$compiler $flags $dynamic -o $client $(joinpath(source, "clap_isolation_client.c")) $libraries`,
                 "$format isolation client"
             )
-            executable = library_path === nothing ? worker : _isolation_launcher(worker, library_path)
-            build = _ClapIsolationBuild(executable, Libdl.dlopen(client, Libdl.RTLD_NOW | Libdl.RTLD_LOCAL))
+            executable = !Sys.iswindows() && library_path !== nothing ? _isolation_launcher(worker, library_path) : worker
+            child_path = Sys.iswindows() ? library_path : nothing
+            build = _ClapIsolationBuild(executable, Libdl.dlopen(client, Libdl.RTLD_NOW | Libdl.RTLD_LOCAL), child_path)
             cache[] = build
             return build
         catch
@@ -69,6 +71,12 @@ function _isolation_launcher(worker, library_path)
     )
     chmod(launcher, 0o700)
     return launcher
+end
+
+function _isolation_jll_build(cache, format, scratch, library, library_path)
+    search_path = dirname(library) * (Sys.iswindows() ? ";" : ":") * library_path
+    options = Sys.iswindows() ? [library] : [library, "-Xlinker", "-rpath-link", "-Xlinker", search_path, "-lm"]
+    return _isolation_build(cache, format, scratch, String[], options; library_path = search_path)
 end
 
 function _clap_isolation_build()
@@ -154,11 +162,16 @@ end
 
 function _start_isolation(build, bundle, id, error_type = IsolatedClapError)
     bytes = zeros(UInt8, _ISOLATION_ERROR_BYTES)
-    start = Libdl.dlsym(build.library, :clap_isolation_start)
-    native = ccall(
-        start, Ptr{Cvoid}, (Cstring, Cstring, Cstring, Ptr{UInt8}),
-        build.executable, bundle, id, bytes
-    )
+    native = if build.library_path === nothing
+        start = Libdl.dlsym(build.library, :clap_isolation_start)
+        ccall(start, Ptr{Cvoid}, (Cstring, Cstring, Cstring, Ptr{UInt8}), build.executable, bundle, id, bytes)
+    else
+        start = Libdl.dlsym(build.library, :clap_isolation_start_with_library_path)
+        ccall(
+            start, Ptr{Cvoid}, (Cstring, Cstring, Cstring, Cstring, Ptr{UInt8}),
+            build.executable, bundle, id, build.library_path, bytes
+        )
+    end
     _check_isolation_result(native == C_NULL ? -1 : 0, :start, _ClapIsolationStatus(3, 0, -1), bytes, error_type)
     return native
 end
@@ -193,18 +206,21 @@ function _cleanup_isolation(cleanup, failure::Union{Nothing, Some})
     return nothing
 end
 
-function _scan_isolation_descriptors(descriptors, count)
-    result = NamedTuple{(:id, :name), Tuple{String, String}}[]
+function _scan_isolation_descriptors(descriptors, count, error_type, format, names::NTuple{N, Symbol}) where {N}
+    result = NamedTuple{names, NTuple{N, String}}[]
     ids = Set{String}()
     for i in 1:count
-        id = _isolation_cstring(@view descriptors[1:_ISOLATION_DESCRIPTOR_BYTES, i])
-        name = _isolation_cstring(@view descriptors[(_ISOLATION_DESCRIPTOR_BYTES + 1):end, i])
-        if id === nothing || name === nothing || isempty(id) || isempty(name) ||
-                !isvalid(id) || !isvalid(name) || id in ids
-            throw(IsolatedClapError(:scan, :host_error, nothing, nothing, "invalid or duplicate CLAP descriptor at index $i"))
+        fields = ntuple(N) do field
+            start = (field - 1) * _ISOLATION_DESCRIPTOR_BYTES + 1
+            stop = field * _ISOLATION_DESCRIPTOR_BYTES
+            _isolation_cstring(@view descriptors[start:stop, i])
+        end
+        id, name = fields
+        if any(field -> field === nothing || !isvalid(field), fields) || isempty(id) || isempty(name) || id in ids
+            throw(error_type(:scan, :host_error, nothing, nothing, "invalid or duplicate $format descriptor at index $i"))
         end
         push!(ids, id)
-        push!(result, (; id, name))
+        push!(result, NamedTuple{names}(fields))
     end
     return result
 end
@@ -225,27 +241,30 @@ function clap_scan_isolated(path::AbstractString; timeout::Real = 5)
     _require_isolation_platform()
     deadline = _isolation_timeout(timeout)
     bundle = _isolation_bundle(path, "")
-    descriptors = Matrix{UInt8}(undef, 2 * _ISOLATION_DESCRIPTOR_BYTES, _ISOLATION_MAX_DESCRIPTORS)
+    return _scan_isolation(_clap_isolation_build(), bundle, deadline, IsolatedClapError, "CLAP", (:id, :name))
+end
+
+function _scan_isolation(build, bundle, deadline, error_type, format, names)
+    descriptors = Matrix{UInt8}(undef, _ISOLATION_DESCRIPTOR_FIELDS * _ISOLATION_DESCRIPTOR_BYTES, _ISOLATION_MAX_DESCRIPTORS)
     status, bytes = _isolation_result()
-    build = _clap_isolation_build()
     scan = Libdl.dlsym(build.library, :clap_isolation_scan)
-    native = _start_isolation(build, bundle, "")
+    native = _start_isolation(build, bundle, "", error_type)
     failure = nothing
     try
         result = ccall(
             scan, Cint, (Ptr{Cvoid}, Cint, Ptr{UInt8}, Ref{_ClapIsolationStatus}, Ptr{UInt8}),
             native, deadline, descriptors, status, bytes
         )
-        count = _check_isolation_result(result, :scan, status[], bytes)
-        count > 0 || throw(IsolatedClapError(:scan, :ipc_error, nothing, nothing, "empty scan reply"))
-        _close_isolation(build, native, deadline)
-        return _scan_isolation_descriptors(descriptors, count)
+        count = _check_isolation_result(result, :scan, status[], bytes, error_type)
+        count > 0 || throw(error_type(:scan, :ipc_error, nothing, nothing, "empty scan reply"))
+        _close_isolation(build, native, deadline, error_type)
+        return _scan_isolation_descriptors(descriptors, count, error_type, format, names)
     catch err
         failure = Some(err)
         rethrow()
     finally
         _cleanup_isolation(failure) do
-            _dispose_isolation(build, native)
+            _dispose_isolation(build, native, error_type)
         end
     end
 end
@@ -387,7 +406,7 @@ clap_is_open(instance::IsolatedClapInstance) = _isolation_is_open(instance)
 
 _isolation_is_open(instance::_IsolatedInstance) = lock(() -> instance.native != C_NULL, instance.lock)
 
-function _isolation_updates(params, known_ids, format, parameter_limit)
+function _isolation_updates(params, known_ids, format, valid_value)
     updates = _ClapIsolationUpdate[]
     seen = Set{UInt32}()
     for pair in params
@@ -398,7 +417,7 @@ function _isolation_updates(params, known_ids, format, parameter_limit)
         key = UInt32(id)
         key in known_ids || throw(ArgumentError("plugin declares no parameter with id $key"))
         key in seen && throw(ArgumentError("duplicate $format parameter id $key"))
-        value isa Real && abs(Float64(value)) <= parameter_limit ||
+        value isa Real && valid_value(value) ||
             throw(ArgumentError("$format parameter $key needs a finite real value in range"))
         push!(seen, key)
         push!(updates, _ClapIsolationUpdate(key, value))
@@ -421,9 +440,9 @@ Invalid input throws before sending a command. A host or worker failure
 throws [`IsolatedClapError`](@ref) and closes the instance.
 """
 clap_process!(instance::IsolatedClapInstance, samples::AbstractVector{<:Real}; params = ()) =
-    _process_isolation(instance, samples, params, floatmax(Float64))
+    _process_isolation(instance, samples, params, value -> isfinite(Float64(value)))
 
-function _process_isolation(instance::_IsolatedInstance, samples, params, parameter_limit)
+function _process_isolation(instance::_IsolatedInstance, samples, params, valid_value)
     format = _isolation_format(instance)
     _isolation_is_open(instance) || throw(ArgumentError("isolated $format instance is closed"))
     length(samples) == instance.samples ||
@@ -431,7 +450,7 @@ function _process_isolation(instance::_IsolatedInstance, samples, params, parame
     input = Vector{Float64}(samples)
     all(x -> isfinite(x) && abs(x) <= floatmax(Float32), input) ||
         throw(ArgumentError("samples must be finite and fit in Float32"))
-    updates = _isolation_updates(params, instance.param_ids, format, parameter_limit)
+    updates = _isolation_updates(params, instance.param_ids, format, valid_value)
     output = similar(input)
     status, bytes = _isolation_result()
     process = Libdl.dlsym(instance.build.library, :clap_isolation_process)

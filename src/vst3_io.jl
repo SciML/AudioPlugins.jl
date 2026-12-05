@@ -210,7 +210,13 @@ function vst3_open!(
     return nothing
 end
 
-"Stop processing, deactivate, terminate, release and unload. Safe when nothing is open."
+"""
+    vst3_close!()
+    vst3_close!(instance::IsolatedVst3Instance)
+
+Stop processing, deactivate, terminate, release and unload. Safe when
+nothing is open. An isolated instance closes its worker.
+"""
 function vst3_close!()
     ccall((:vst3_host_close, VST3_LIB), Cvoid, ())
     return nothing
@@ -242,9 +248,10 @@ vst3_plugin_id() = unsafe_string(ccall((:vst3_host_plugin_id, VST3_LIB), Cstring
 
 """
     vst3_is_open() -> Bool
+    vst3_is_open(instance::IsolatedVst3Instance) -> Bool
 
-Whether a plugin is currently open. A failed [`vst3_open!`](@ref) leaves this
-`false`: there is no half-open state.
+Whether the default plugin or the specified isolated instance is open.
+A failed [`vst3_open!`](@ref) leaves the default host closed.
 """
 vst3_is_open() = ccall((:vst3_host_is_open, VST3_LIB), Cdouble, ()) > 0.5
 

@@ -80,7 +80,7 @@ static struct worker *open_fixture(const char *executable, const char *bundle, c
     if (setenv("AP_CLAP_TEST_FAULT", fault, 1) != 0) abort();
     char error[CLAP_ISOLATION_ERROR_BYTES];
     struct isolation_status status;
-    uint32_t ids[CLAP_HOST_MAX_PARAMS];
+    uint32_t ids[ISOLATION_MAX_PARAMS];
     struct worker *worker = clap_isolation_start(executable, bundle, "ap.gain", error);
     if (!worker || clap_isolation_open(worker, 48000, 4, 1, 5000, ids, &status, error) != 1) {
         fprintf(stderr, "fixture open failed: %s\n", error);

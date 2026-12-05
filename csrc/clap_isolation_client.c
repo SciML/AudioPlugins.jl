@@ -225,14 +225,20 @@ static int command(struct worker *worker, struct request request, int timeout_ms
     return -1;
 }
 
-struct worker *clap_isolation_start(const char *executable, const char *bundle, const char *plugin_id,
-                                   char *error) {
+static struct worker *create_isolation(const char *executable, const char *bundle, const char *plugin_id,
+                                       const char *library_path, char *error) {
     struct worker *worker = malloc(sizeof *worker);
     if (!worker) {
         snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "allocate isolation worker");
         return NULL;
     }
-    if (start_worker(worker, executable, bundle, plugin_id) != 0) {
+#ifdef _WIN32
+    int result = start_worker_with_library_path(worker, executable, bundle, plugin_id, library_path);
+#else
+    (void)library_path;
+    int result = start_worker(worker, executable, bundle, plugin_id);
+#endif
+    if (result != 0) {
 #ifdef _WIN32
         describe_error(error, "launch worker (process, shared IPC, job)", (int)GetLastError());
 #else
@@ -243,6 +249,18 @@ struct worker *clap_isolation_start(const char *executable, const char *bundle, 
     }
     return worker;
 }
+
+struct worker *clap_isolation_start(const char *executable, const char *bundle, const char *plugin_id,
+                                   char *error) {
+    return create_isolation(executable, bundle, plugin_id, NULL, error);
+}
+
+#ifdef _WIN32
+struct worker *clap_isolation_start_with_library_path(const char *executable, const char *bundle,
+                                                      const char *plugin_id, const char *library_path, char *error) {
+    return create_isolation(executable, bundle, plugin_id, library_path, error);
+}
+#endif
 
 int clap_isolation_scan(struct worker *worker, int timeout_ms, struct descriptor *descriptors,
                         struct isolation_status *status, char *error) {
@@ -256,7 +274,7 @@ int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t fram
                         int timeout_ms, uint32_t *ids, struct isolation_status *status, char *error) {
     struct request request = { .operation = OPEN, .frames = frames, .channels = channels,
                                .sample_rate = sample_rate };
-    int count = command(worker, request, timeout_ms, CLAP_HOST_MAX_PARAMS, status, error);
+    int count = command(worker, request, timeout_ms, ISOLATION_MAX_PARAMS, status, error);
     if (count >= 0) {
         worker->samples = frames * channels;
         memcpy(ids, worker->audio->parameter_ids, (size_t)count * sizeof *ids);
@@ -268,7 +286,7 @@ int clap_isolation_process(struct worker *worker, const double *input, double *o
                            const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
                            struct isolation_status *status, char *error) {
     if (!worker || !worker_active(worker) || samples != worker->samples || samples == 0 ||
-        samples > CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN || n_updates > CLAP_HOST_MAX_PARAMS) {
+        samples > CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN || n_updates > ISOLATION_MAX_PARAMS) {
         *status = (struct isolation_status){ .outcome = IPC_ERROR, .exit_code = -1 };
         snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "invalid processing buffer size");
         return -1;

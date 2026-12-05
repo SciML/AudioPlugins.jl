@@ -29,9 +29,71 @@ static wchar_t *executable_path(const char *text) {
     return path;
 }
 
-static BOOL create_worker_process(struct worker *worker, const char *executable, const wchar_t *mapping_name) {
+static wchar_t *child_environment(const char *library_path) {
+    wchar_t *prefix = executable_path(library_path);
+    if (!prefix) return NULL;
+    wchar_t *parent = GetEnvironmentStringsW();
+    if (!parent) {
+        DWORD error = GetLastError();
+        free(prefix);
+        SetLastError(error);
+        return NULL;
+    }
+
+    const wchar_t key[] = L"PATH=";
+    const size_t key_length = sizeof key / sizeof *key - 1;
+    const wchar_t *before = NULL, *after = NULL, *value = L"";
+    const wchar_t *end = parent;
+    while (*end) {
+        size_t length = wcslen(end);
+        int order = _wcsnicmp(end, key, key_length);
+        if (order == 0) {
+            before = end;
+            after = end + length + 1;
+            value = end + key_length;
+        } else if (order > 0 && !before) {
+            before = end;
+        }
+        end += length + 1;
+    }
+    if (!before) before = end;
+    if (!after) after = before;
+
+    size_t leading = (size_t)(before - parent), trailing = (size_t)(end - after);
+    size_t prefix_length = wcslen(prefix), value_length = wcslen(value);
+    size_t length = leading + key_length + prefix_length + (value_length != 0) + value_length + 1 + trailing + 1;
+    wchar_t *environment = malloc(length * sizeof *environment);
+    if (environment) {
+        wchar_t *out = environment;
+        wmemcpy(out, parent, leading);
+        out += leading;
+        wmemcpy(out, key, key_length);
+        out += key_length;
+        wmemcpy(out, prefix, prefix_length);
+        out += prefix_length;
+        if (value_length) *out++ = L';';
+        wmemcpy(out, value, value_length + 1);
+        out += value_length + 1;
+        wmemcpy(out, after, trailing);
+        out[trailing] = L'\0';
+    }
+    FreeEnvironmentStringsW(parent);
+    free(prefix);
+    if (!environment) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return environment;
+}
+
+static BOOL create_worker_process(struct worker *worker, const char *executable,
+                                  const wchar_t *mapping_name, const char *library_path) {
     wchar_t *path = executable_path(executable);
     if (!path) return FALSE;
+    wchar_t *environment = library_path ? child_environment(library_path) : NULL;
+    if (library_path && !environment) {
+        DWORD error = GetLastError();
+        free(path);
+        SetLastError(error);
+        return FALSE;
+    }
     wchar_t command_line[96];
     swprintf(command_line, sizeof command_line / sizeof *command_line, L"worker %ls", mapping_name);
 
@@ -39,6 +101,7 @@ static BOOL create_worker_process(struct worker *worker, const char *executable,
     InitializeProcThreadAttributeList(NULL, 1, 0, &size);
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = malloc(size);
     if (!attributes) {
+        free(environment);
         free(path);
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
@@ -50,8 +113,8 @@ static BOOL create_worker_process(struct worker *worker, const char *executable,
         UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &worker->job, sizeof worker->job,
                                   NULL, NULL) &&
         CreateProcessW(path, command_line, NULL, NULL, FALSE,
-                       EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
-                       NULL, NULL, &startup.StartupInfo, &information);
+                       EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
+                       environment, NULL, &startup.StartupInfo, &information);
     DWORD error = launched ? ERROR_SUCCESS : GetLastError();
     if (launched) {
         HANDLE self = GetCurrentProcess(), request, result;
@@ -75,12 +138,14 @@ static BOOL create_worker_process(struct worker *worker, const char *executable,
     }
     if (initialized) DeleteProcThreadAttributeList(attributes);
     free(attributes);
+    free(environment);
     free(path);
     SetLastError(error);
     return error == ERROR_SUCCESS;
 }
 
-int start_worker(struct worker *worker, const char *executable, const char *bundle, const char *plugin_id) {
+static int start_worker_with_library_path(struct worker *worker, const char *executable, const char *bundle,
+                                          const char *plugin_id, const char *library_path) {
     size_t bundle_bytes = strlen(bundle) + 1, id_bytes = strlen(plugin_id) + 1;
     if (bundle_bytes > INT_MAX || id_bytes > INT_MAX ||
         bundle_bytes + id_bytes > UINT32_MAX - sizeof(struct isolation_windows_mapping)) {
@@ -125,7 +190,7 @@ int start_worker(struct worker *worker, const char *executable, const char *bund
     memcpy(worker->mapping->arguments, bundle, bundle_bytes);
     memcpy(worker->mapping->arguments + bundle_bytes, plugin_id, id_bytes);
     worker->audio = &worker->mapping->audio;
-    if (!create_worker_process(worker, executable, mapping_name)) error = GetLastError();
+    if (!create_worker_process(worker, executable, mapping_name, library_path)) error = GetLastError();
 
 done:
     if (!error) return 0;
@@ -137,6 +202,10 @@ done:
     *worker = (struct worker){0};
     SetLastError(error);
     return -1;
+}
+
+int start_worker(struct worker *worker, const char *executable, const char *bundle, const char *plugin_id) {
+    return start_worker_with_library_path(worker, executable, bundle, plugin_id, NULL);
 }
 
 static int retire_worker(struct worker *worker, int terminate, int64_t *exit_code) {

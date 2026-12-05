@@ -5,7 +5,7 @@
 
 _Static_assert(LV2_HOST_MAX_BLOCK <= CLAP_HOST_MAX_BLOCK, "LV2 block exceeds isolation IPC capacity");
 _Static_assert(LV2_HOST_MAX_CHAN <= CLAP_HOST_MAX_CHAN, "LV2 channels exceed isolation IPC capacity");
-_Static_assert(LV2_HOST_MAX_PARAMS <= CLAP_HOST_MAX_PARAMS, "LV2 parameters exceed isolation IPC capacity");
+_Static_assert(LV2_HOST_MAX_PARAMS <= ISOLATION_MAX_PARAMS, "LV2 parameters exceed isolation IPC capacity");
 
 static long open_plugin(struct isolation_buffers *audio, const struct request *request,
                         const char *path, const char *uri) {

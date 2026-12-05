@@ -49,7 +49,7 @@ static struct worker *open_gain(const char *executable, const char *path) {
         return NULL;
     }
     struct isolation_status status;
-    uint32_t ids[CLAP_HOST_MAX_PARAMS];
+    uint32_t ids[ISOLATION_MAX_PARAMS];
     int configured = clap_isolation_open(worker, 48000, 2, 2, 5000, ids, &status, error);
     if (configured != 1 || ids[0] != 0) {
         fprintf(stderr, "open: %d %d %s\n", configured, status.outcome, error);
@@ -96,7 +96,7 @@ int wmain(int argc, wchar_t **argv) {
 
     worker = clap_isolation_start(probe, "", "", error);
     assert(worker);
-    uint32_t ids[CLAP_HOST_MAX_PARAMS];
+    uint32_t ids[ISOLATION_MAX_PARAMS];
     assert(clap_isolation_open(worker, 48000, 2, 2, 5000, ids, &status, error) == 0);
     HANDLE observer = observe_worker(worker);
     int64_t start = monotonic_ms();

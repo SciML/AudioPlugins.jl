@@ -2,12 +2,8 @@ export IsolatedLv2Instance, IsolatedLv2Error, lv2_process!
 
 const _LV2_ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
 
-function _lv2_isolation_build()
-    library = lv2_lib_path()
-    search_path = dirname(library) * ":" * LV2Host_jll.LIBPATH[]
-    options = [library, "-Xlinker", "-rpath-link", "-Xlinker", search_path, "-lm"]
-    return _isolation_build(_LV2_ISOLATION_BUILD, "LV2", "lv2_isolation", String[], options; library_path = search_path)
-end
+_lv2_isolation_build() =
+    _isolation_jll_build(_LV2_ISOLATION_BUILD, "LV2", "lv2_isolation", lv2_lib_path(), LV2Host_jll.LIBPATH[])
 
 """
     IsolatedLv2Error <: Exception
@@ -46,8 +42,8 @@ deadline in seconds. A worker or host failure discards state and throws
 closes the instance on return or exception. Otherwise call [`lv2_close!`](@ref)
 from a `finally` block.
 
-Uses the registered LV2 host library. Requires x86_64 Linux with glibc 2.34
-or newer, kernel 5.3 or newer with pidfds, and a compatible C compiler.
+Uses the registered LV2 host library and the same Linux and Windows
+requirements as [`IsolatedClapInstance`](@ref).
 """
 mutable struct IsolatedLv2Instance <: _IsolatedInstance
     const build::_ClapIsolationBuild
@@ -63,7 +59,8 @@ _isolation_format(::IsolatedLv2Instance) = "LV2"
 
 function _isolation_lv2_path(path)
     entries = split(path, LV2_PATH_SEP)
-    relative(entry) = !isempty(entry) && !isabspath(entry) && !occursin(r"^(?:~(?:/|$)|\$[A-Z0-9_])", entry)
+    expansion = Sys.iswindows() ? r"^%[^%]+%" : r"^(?:~(?:/|$)|\$[A-Z0-9_])"
+    relative(entry) = !isempty(entry) && !isabspath(entry) && !occursin(expansion, entry)
     any(relative, entries) || return path
     directory = pwd()
     resolved = map(entries) do entry
@@ -105,4 +102,4 @@ Invalid input throws before sending a command. A host or worker failure
 throws [`IsolatedLv2Error`](@ref) and closes the instance.
 """
 lv2_process!(instance::IsolatedLv2Instance, samples::AbstractVector{<:Real}; params = ()) =
-    _process_isolation(instance, samples, params, floatmax(Float32))
+    _process_isolation(instance, samples, params, value -> abs(Float64(value)) <= floatmax(Float32))

@@ -544,15 +544,46 @@ end
 ```
 
 The worker supports audio and control-input parameters. Commands accept the
-same block and channel limits and deadlines as [Isolated CLAP hosting](@ref).
-LV2 isolation requires x86_64 Linux with glibc 2.34 or newer and kernel 5.3 or
-newer with pidfds. A worker exit or hang fails the operation with
-[`IsolatedLv2Error`](@ref). Open a fresh instance to retry.
+same block and channel limits and use the same deadlines, platform requirements,
+and cleanup as [Isolated CLAP hosting](@ref). A worker exit or hang fails the
+operation with [`IsolatedLv2Error`](@ref). Open a fresh instance to retry.
+On Windows, the worker's `PATH` starts with the registered host library
+directories and includes the caller's `PATH`.
 
 ```@docs
 IsolatedLv2Instance
 IsolatedLv2Error
 lv2_process!
+```
+
+## Isolated VST3 hosting
+
+Use [`IsolatedVst3Instance`](@ref) to open and process one offline effect in a
+dedicated worker. It accepts the same bundle path and class ID as
+[`vst3_open!`](@ref). The worker links the registered VST3 host library.
+
+```julia
+using AudioPlugins
+
+output = IsolatedVst3Instance(bundle_path; class_id, block_size = 512) do effect
+    vst3_process!(effect, input_block)
+end
+```
+
+Use [`vst3_scan_isolated`](@ref) to get class IDs, names, and categories in a
+fresh worker. [`vst3_scan`](@ref) is the default in-process discovery API.
+The worker supports audio and normalized writable parameters. It uses the
+same deadlines, platform requirements, and cleanup as
+[Isolated CLAP hosting](@ref). An exit or hang fails the operation with
+[`IsolatedVst3Error`](@ref). Open a fresh instance to retry.
+On Windows, the worker's `PATH` starts with the registered host library
+directories and includes the caller's `PATH`.
+
+```@docs
+IsolatedVst3Instance
+IsolatedVst3Error
+vst3_scan_isolated
+vst3_process!
 ```
 
 ## Several CLAP effects at once
