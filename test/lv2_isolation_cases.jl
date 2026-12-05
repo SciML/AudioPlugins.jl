@@ -1,5 +1,6 @@
 using AudioPlugins, Test
 
+include("isolation_test_utils.jl")
 include("lv2_isolation_fixtures.jl")
 
 const MODE = "AP_LV2_TEST_FAULT"
@@ -108,6 +109,6 @@ end
     end
 end
 
-if AudioPlugins._graph_isolation_supported()
+if expected_graph_isolation()
     include("lv2_graph_isolation_cases.jl")
 end

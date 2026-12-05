@@ -1,3 +1,8 @@
+expected_graph_isolation() = Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu")
+
+expected_worker_isolation() =
+    Sys.ARCH in (:x86_64, :aarch64) && (Sys.isapple() || (Sys.islinux() && endswith(Sys.MACHINE, "-gnu")))
+
 function run_isolation_case(file; timeout = 90)
     project = dirname(Base.active_project())
     script = joinpath(@__DIR__, file)
