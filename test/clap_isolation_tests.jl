@@ -21,7 +21,7 @@ using AudioPlugins, Test
             source = joinpath(@__DIR__, "probe_clap_isolation_windows.c")
             native = joinpath(dirname(@__DIR__), "csrc")
             executable = joinpath(directory, "probe.exe")
-            run(`$compiler -std=gnu11 -O2 -UNDEBUG -Wall -Wextra -Werror -municode -I $native -o $executable $source $(joinpath(native, "clap_isolation_client.c")) -lole32`)
+            run(`$compiler -std=gnu11 -O2 -UNDEBUG -Wall -Wextra -Werror -municode -I $native -o $executable $source -lole32`)
             command = `$executable $(AudioPlugins._clap_isolation_build().executable) $bundle $executable`
             process = run(ignorestatus(command); wait = false)
             completed = timedwait(() -> process_exited(process), 30)

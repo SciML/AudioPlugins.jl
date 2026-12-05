@@ -11,11 +11,45 @@
 #define PROC_THREAD_ATTRIBUTE_JOB_LIST ProcThreadAttributeValue(ProcThreadAttributeJobList, FALSE, TRUE, FALSE)
 #endif
 
-int64_t monotonic_ms(void) { return (int64_t)GetTickCount64(); }
+static int64_t performance_counter(void) {
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    return counter.QuadPart;
+}
 
-static DWORD remaining_ms(int64_t deadline) {
-    int64_t time = deadline - monotonic_ms();
-    return time > 0 ? (DWORD)time : 0;
+static int64_t performance_frequency(void) {
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    return frequency.QuadPart;
+}
+
+static int64_t ticks_to_ms(int64_t ticks, int64_t frequency) {
+    return (ticks / frequency) * 1000 + (ticks % frequency) * 1000 / frequency;
+}
+
+int64_t monotonic_ms(void) {
+    return ticks_to_ms(performance_counter(), performance_frequency());
+}
+
+struct deadline {
+    int64_t start_ticks, frequency;
+    int timeout_ms;
+};
+
+static DWORD remaining_ms(struct deadline deadline) {
+    /* Rounding elapsed time down rounds the remaining budget up. */
+    int64_t elapsed = ticks_to_ms(performance_counter() - deadline.start_ticks, deadline.frequency);
+    return elapsed < deadline.timeout_ms ? (DWORD)(deadline.timeout_ms - elapsed) : 0;
+}
+
+static DWORD wait_until(const HANDLE *handles, DWORD count, struct deadline deadline) {
+    DWORD timeout = remaining_ms(deadline);
+    for (;;) {
+        DWORD ready = WaitForMultipleObjects(count, handles, FALSE, timeout);
+        if (ready != WAIT_TIMEOUT) return ready;
+        timeout = remaining_ms(deadline);
+        if (!timeout) return WAIT_TIMEOUT;
+    }
 }
 
 static wchar_t *executable_path(const char *text) {
@@ -240,11 +274,11 @@ static void save_transport_error(struct result *result, const char *operation) {
 struct result exchange(struct worker *worker, struct request request, int timeout_ms) {
     struct result result = { .outcome = IPC_ERROR, .exit_code = -1 };
     if (!worker->process) return result;
-    int64_t deadline = monotonic_ms() + timeout_ms;
+    struct deadline deadline = { performance_counter(), performance_frequency(), timeout_ms };
     worker->mapping->request = request;
     if (SetEvent(worker->request_ready)) {
         HANDLE events[] = { worker->result_ready, worker->process };
-        DWORD ready = WaitForMultipleObjects(2, events, FALSE, remaining_ms(deadline));
+        DWORD ready = wait_until(events, 2, deadline);
         if (ready == WAIT_OBJECT_0) {
             if (worker->bootstrap_mapping) {
                 CloseHandle(worker->bootstrap_mapping);
@@ -264,7 +298,7 @@ struct result exchange(struct worker *worker, struct request request, int timeou
     }
     if (result.outcome == REPLY && request.operation != CLOSE) return result;
     if (result.outcome == REPLY) {
-        DWORD ready = WaitForSingleObject(worker->process, remaining_ms(deadline));
+        DWORD ready = wait_until(&worker->process, 1, deadline);
         if (ready != WAIT_OBJECT_0) result.outcome = ready == WAIT_TIMEOUT ? DEADLINE : IPC_ERROR;
         if (result.outcome == IPC_ERROR) save_transport_error(&result, "wait for worker shutdown");
     }

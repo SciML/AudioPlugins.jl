@@ -5,6 +5,74 @@
 #include <stdio.h>
 #include <wchar.h>
 
+struct wait_step {
+    DWORD count, timeout;
+    int64_t elapsed_us;
+    BOOL times_out;
+};
+
+static const struct wait_step *next_wait, *end_waits;
+static int64_t elapsed_us;
+
+static inline BOOL probe_counter(LARGE_INTEGER *counter) {
+    if (!next_wait) return QueryPerformanceCounter(counter);
+    counter->QuadPart = 10 * elapsed_us;
+    return TRUE;
+}
+
+static inline BOOL probe_frequency(LARGE_INTEGER *frequency) {
+    if (!next_wait) return QueryPerformanceFrequency(frequency);
+    frequency->QuadPart = 10000000;
+    return TRUE;
+}
+
+static ULONGLONG __attribute__((unused)) probe_tick_count(void) {
+    if (!next_wait) return GetTickCount64();
+    /* A coarse clock ticks 0.1 ms after the command starts. */
+    return elapsed_us ? 16 : 0;
+}
+
+static BOOL probe_signal(HANDLE event) {
+    if (next_wait) elapsed_us = 100;
+    return SetEvent(event);
+}
+
+static DWORD probe_wait(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout) {
+    if (!next_wait) return WaitForMultipleObjects(count, handles, all, timeout);
+    assert(next_wait != end_waits);
+    const struct wait_step *step = next_wait++;
+    if (timeout != step->timeout) {
+        fprintf(stderr, "worker wait budget: expected %lu ms, got %lu ms\n", step->timeout, timeout);
+    }
+    assert(count == step->count && !all && timeout == step->timeout);
+    elapsed_us = step->elapsed_us;
+    if (step->times_out) return WAIT_TIMEOUT;
+    return WaitForMultipleObjects(count, handles, all, 5000);
+}
+
+#define QueryPerformanceCounter probe_counter
+#define QueryPerformanceFrequency probe_frequency
+#define GetTickCount64 probe_tick_count
+#define SetEvent probe_signal
+#define WaitForMultipleObjects probe_wait
+#include "clap_isolation_client.c"
+#undef QueryPerformanceCounter
+#undef QueryPerformanceFrequency
+#undef GetTickCount64
+#undef SetEvent
+#undef WaitForMultipleObjects
+
+static struct result scripted_exchange(struct worker *worker, enum operation operation,
+                                       const struct wait_step *steps, size_t count) {
+    next_wait = steps;
+    end_waits = steps + count;
+    elapsed_us = 0;
+    struct result result = exchange(worker, (struct request){ .operation = operation }, 5);
+    assert(next_wait == end_waits);
+    next_wait = NULL;
+    return result;
+}
+
 static long open_idle(struct isolation_buffers *audio, const struct request *request,
                       const char *path, const char *id) {
     (void)audio;
@@ -59,6 +127,28 @@ static struct worker *open_gain(const char *executable, const char *path) {
     return worker;
 }
 
+static void check_deadline(const char *probe, const char *executable, const char *bundle) {
+    struct worker worker;
+    assert(start_worker(&worker, probe, "", "") == 0);
+    const struct wait_step reply[] = { {2, 5, 1200, TRUE}, {2, 4, 2400, FALSE} };
+    assert(scripted_exchange(&worker, OPEN, reply, 2).outcome == REPLY);
+
+    HANDLE observer = observe_worker(&worker);
+    const struct wait_step stall[] = { {2, 5, 5000, TRUE} };
+    assert(scripted_exchange(&worker, PROCESS, stall, 1).outcome == DEADLINE);
+    assert(!worker.process);
+    assert(WaitForSingleObject(observer, 5000) == WAIT_OBJECT_0);
+    CloseHandle(observer);
+
+    struct worker *gain = open_gain(executable, bundle);
+    assert(gain);
+    const struct wait_step close[] = { {2, 5, 2200, FALSE}, {1, 3, 3400, TRUE}, {1, 2, 4100, FALSE} };
+    assert(scripted_exchange(gain, CLOSE, close, 3).outcome == REPLY);
+    assert(!gain->process);
+    assert(clap_isolation_dispose(gain) == 0);
+    puts("Windows controlled deadline passed at a coarse tick boundary, including close and retirement");
+}
+
 int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && wcscmp(argv[0], L"worker") == 0) {
         const struct isolation_host host = { NULL, open_idle, process_idle, close_idle, last_error_idle, NULL };
@@ -71,6 +161,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     assert(argc == 4);
     char *executor = utf8(argv[1]), *bundle = utf8(argv[2]), *probe = utf8(argv[3]);
+    check_deadline(probe, executor, bundle);
     struct worker *worker = open_gain(executor, bundle);
     assert(worker);
     DWORD flags;
