@@ -1,4 +1,5 @@
 export IsolatedClapInstance, IsolatedClapError, clap_scan_isolated, clap_process!
+export build_clap_graph_isolation!
 
 const _ISOLATION_DESCRIPTOR_BYTES = 256
 const _ISOLATION_DESCRIPTOR_FIELDS = 3
@@ -74,6 +75,46 @@ end
 _clap_isolation_build() = _isolation_build(
     _ISOLATION_BUILD, "CLAP", "clap_isolation", [CLAP_SRC], ["-DCLAP_ISOLATED_WORKER", "-ldl", "-lm"]
 )
+
+"""
+    build_clap_graph_isolation!(directory) -> (; library, worker)
+
+Build a shared CLAP host and its worker in a new subdirectory of `directory`.
+Both returned paths are absolute and the files persist until removed. Use
+`library` as the constant shared-library path in generated named `ccall`s
+or link a standalone C graph to it. Open an isolated handle with
+`clap_host_open_isolated_instance(worker, bundle, id, rate, frames, channels, timeout_ms)`
+from this library. The `clap_*_for` operators and `clap_host_close_instance`
+use the returned handle.
+
+Requires the Linux platform and toolchain described by
+[`IsolatedClapInstance`](@ref). Graph processing is offline and blocks
+until the worker's reply or deadline.
+"""
+function build_clap_graph_isolation!(directory::AbstractString)
+    _require_isolation_platform()
+    compiler = _c_compiler()
+    compiler === nothing && error("CLAP graph isolation needs a C compiler (cc, gcc, or clang)")
+    output = mktempdir(mkpath(abspath(directory)); prefix = "clap-graph-", cleanup = false)
+    try
+        worker = joinpath(output, "clap-isolation-worker")
+        library = joinpath(output, "libclap_graph_isolation.so")
+        source = dirname(CLAP_SRC)
+        flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra"]
+        _run_build(
+            `$compiler $flags -DCLAP_ISOLATED_WORKER -o $worker $(joinpath(source, "clap_isolation_worker.c")) $CLAP_SRC -ldl -lm`,
+            "CLAP graph isolation worker"
+        )
+        _run_build(
+            `$compiler $flags -DCLAP_GRAPH_ISOLATION -fPIC -fvisibility=hidden -shared -Wl,-z,defs -o $library $CLAP_SRC $(joinpath(source, "clap_isolation_client.c")) -ldl -lm`,
+            "CLAP graph isolation host"
+        )
+        return (; library, worker)
+    catch
+        rm(output; recursive = true, force = true)
+        rethrow()
+    end
+end
 
 """
     IsolatedClapError <: Exception

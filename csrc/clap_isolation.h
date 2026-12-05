@@ -11,15 +11,19 @@
 #define CLAP_ISOLATION_ERROR_BYTES 512
 #define CLAP_ISOLATION_CONTROL_FD 3
 #define CLAP_ISOLATION_MEMORY_FD 4
+#define CLAP_ISOLATION_MAX_EVENTS (CLAP_HOST_MAX_PARAMS + CLAP_HOST_PARAM_SLOTS)
 
-enum operation { SCAN, OPEN, PROCESS, CLOSE };
+enum operation { SCAN, OPEN, PROCESS, CLOSE, GRAPH_PROCESS, GRAPH_PARAM, GRAPH_LATENCY };
 
 struct request {
     uint32_t operation;
     uint32_t frames;
     uint32_t channels;
     uint32_t n_updates;
-    double sample_rate;
+    union {
+        double sample_rate;
+        double parameter_id;
+    };
 };
 
 struct parameter_update {
@@ -33,6 +37,17 @@ struct descriptor {
     char category[CLAP_HOST_DESC_STR];
 };
 
+struct graph_parameter {
+    double min, max, initial;
+    char name[CLAP_HOST_DESC_STR];
+};
+
+struct graph_metadata {
+    struct descriptor plugin;
+    long index, audio_in, audio_out;
+    struct graph_parameter parameters[CLAP_HOST_MAX_PARAMS];
+};
+
 struct isolation_buffers {
     double input[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
     double output[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
@@ -40,6 +55,8 @@ struct isolation_buffers {
     uint32_t parameter_ids[ISOLATION_MAX_PARAMS];
     struct parameter_update updates[ISOLATION_MAX_PARAMS];
     char error[CLAP_ISOLATION_ERROR_BYTES];
+    struct graph_metadata graph;
+    double query_value;
 };
 
 struct worker {
@@ -68,6 +85,10 @@ struct isolation_status {
     int32_t exit_code;
     int32_t signal;
 };
+
+int isolation_command(struct worker *worker, struct request request, int timeout_ms, int maximum,
+                      struct isolation_status *status, char *error);
+double clap_host_process_graph_events(double token, const struct parameter_update *updates, uint32_t count);
 
 #define CLAP_ISOLATION_API __attribute__((visibility("default")))
 

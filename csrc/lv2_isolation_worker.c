@@ -44,6 +44,6 @@ static int process_block(struct isolation_buffers *audio, const struct request *
 }
 
 int main(int argc, char **argv) {
-    const struct isolation_host host = { NULL, open_plugin, process_block, lv2_host_close, lv2_host_last_error };
+    const struct isolation_host host = { NULL, open_plugin, process_block, lv2_host_close, lv2_host_last_error, NULL };
     return isolation_worker_main(argc, argv, &host);
 }

@@ -12,7 +12,7 @@
 #define CLAP_HOST_BUILD 1
 #include "clap_host.h"
 #include "vendor/clap/clap.h"
-#ifdef CLAP_ISOLATED_WORKER
+#if defined(CLAP_ISOLATED_WORKER) || defined(CLAP_GRAPH_ISOLATION)
 #  include "clap_isolation.h"
 #endif
 
@@ -81,6 +81,11 @@ typedef struct state {
     const clap_plugin_t           *plugin;
     const clap_plugin_params_t    *params;
     const clap_plugin_latency_t   *latency;
+#ifdef CLAP_GRAPH_ISOLATION
+    struct worker *worker;
+    int timeout_ms;
+    char graph_id[CLAP_HOST_DESC_STR];
+#endif
 
     int    open;          /* plugin instantiated, activated and processing */
     int    entry_inited;  /* entry->init() succeeded, so deinit() is owed  */
@@ -119,6 +124,7 @@ typedef struct state {
      * the position is what makes "has this one changed" answerable without
      * the caller holding a slot open for it. */
     double sent_val[CLAP_HOST_MAX_PARAMS];
+    uint32_t queued_parameter_event[CLAP_HOST_MAX_PARAMS]; /* one-based event index, or zero */
 
     /* Descriptor index of the open plugin within the last scan, -1 when
      * nothing is open. What clap_expect_ctx(s) compares against. */
@@ -163,6 +169,83 @@ static state_t *instance(double handle) {
     set_err("invalid or closed CLAP instance %g", handle);
     return NULL;
 }
+
+static void clear_events(state_t *s) {
+    s->ev_n = 0;
+    memset(s->queued_parameter_event, 0, sizeof s->queued_parameter_event);
+}
+
+static void consume_events(state_t *s) {
+    if (!s->ev_n) return;
+    for (long i = 0; i < s->n_params; i++) {
+        uint32_t queued = s->queued_parameter_event[i];
+        if (queued) s->sent_val[i] = s->ev[queued - 1].value;
+    }
+    clear_events(s);
+}
+
+#ifdef CLAP_GRAPH_ISOLATION
+static double next_token(state_t *s, double previous);
+static void reset_host_state(state_t *s);
+
+static void graph_error(const char *operation, struct isolation_status status, const char *detail) {
+    char reason[80];
+    switch (status.outcome) {
+    case WORKER_EXIT:
+        if (status.signal) snprintf(reason, sizeof reason, "worker signal %d", status.signal);
+        else if (status.exit_code >= 0) snprintf(reason, sizeof reason, "worker exit %d", status.exit_code);
+        else snprintf(reason, sizeof reason, "worker exited");
+        break;
+    case DEADLINE:
+        snprintf(reason, sizeof reason, "timed out");
+        break;
+    case HOST_ERROR:
+        snprintf(reason, sizeof reason, "host error");
+        break;
+    default:
+        snprintf(reason, sizeof reason, "IPC error");
+    }
+    set_err("isolated CLAP %s: %s%s%s", operation, reason, *detail ? ": " : "", detail);
+}
+
+static void discard_graph_worker(state_t *s) {
+    int error = clap_isolation_dispose(s->worker);
+    s->worker = NULL;
+    reset_host_state(s);
+    if (error) {
+        char primary[sizeof ERR];
+        memcpy(primary, ERR, sizeof primary);
+        set_err("%.380s; worker cleanup failed: %s", primary, strerror(error));
+    }
+}
+
+static int graph_command(state_t *s, struct request request, const char *operation) {
+    struct isolation_status status;
+    char detail[CLAP_ISOLATION_ERROR_BYTES];
+    if (isolation_command(s->worker, request, s->timeout_ms, 0, &status, detail) == 0) return 1;
+    graph_error(operation, status, detail);
+    discard_graph_worker(s);
+    return 0;
+}
+
+static double graph_render(state_t *s) {
+    struct isolation_buffers *audio = s->worker->audio;
+    for (long i = 0; i < s->block; i++)
+        for (long c = 0; c < s->chan; c++) audio->input[i * s->chan + c] = s->in[c][i];
+    for (uint32_t i = 0; i < s->ev_n; i++) {
+        audio->updates[i].id = (double)s->ev[i].param_id;
+        audio->updates[i].value = s->ev[i].value;
+    }
+    struct request process = { .operation = GRAPH_PROCESS, .n_updates = s->ev_n };
+    if (!graph_command(s, process, "process")) return NAN;
+    consume_events(s);
+    s->n_process++;
+    for (long i = 0; i < s->block; i++)
+        for (long c = 0; c < s->chan; c++) s->out[c][i] = (float)audio->output[i * s->chan + c];
+    s->out_n = s->block;
+    return (s->out_token = next_token(s, s->out_token));
+}
+#endif
 
 /* Keep legacy tokens unchanged, including their reset-on-open behavior.
  * Managed tokens are negative, unique across instances and opens, and exact
@@ -670,6 +753,14 @@ static int read_audio_ports(state_t *s, const clap_plugin_t *p, const char *want
     return 0;
 }
 
+static void init_parameter_values(state_t *s) {
+    for (int i = 0; i < CLAP_HOST_PARAM_SLOTS; i++) {
+        s->slot_id[i] = -1.0;
+        s->slot_val[i] = NAN;
+    }
+    for (long i = 0; i < CLAP_HOST_MAX_PARAMS; i++) s->sent_val[i] = NAN;
+}
+
 static int clap_host_open_ctx(state_t *s, const char *path, const char *plugin_id,
                    double sample_rate, double block_size, double channels) {
     long n = clap_host_scan_ctx(s, path);      /* also clears state and sets ERR */
@@ -772,11 +863,7 @@ static int clap_host_open_ctx(state_t *s, const char *path, const char *plugin_i
     s->sample_rate = sample_rate;
     s->block = blk;
     s->chan  = ch;
-    for (int i = 0; i < CLAP_HOST_PARAM_SLOTS; i++) {
-        s->slot_id[i]  = -1.0;
-        s->slot_val[i] = NAN;
-    }
-    for (long i = 0; i < CLAP_HOST_MAX_PARAMS; i++) s->sent_val[i] = NAN;
+    init_parameter_values(s);
     s->open_index = which;
     s->in_token = s->out_token = 0;
     s->in_n = s->out_n = 0;
@@ -786,12 +873,7 @@ static int clap_host_open_ctx(state_t *s, const char *path, const char *plugin_i
     return 0;
 }
 
-static void clap_host_close_ctx(state_t *s) {
-    if (s->plugin) {
-        if (s->open) s->plugin->stop_processing(s->plugin);
-        s->plugin->deactivate(s->plugin);
-        s->plugin->destroy(s->plugin);
-    }
+static void reset_host_state(state_t *s) {
     /* The descriptor cache survives deliberately: a scan that found
      * plugins is information a caller still wants after a failed open,
      * which is why the reset below is field-by-field rather than a
@@ -809,11 +891,34 @@ static void clap_host_close_ctx(state_t *s) {
     s->in_n = s->out_n = 0;
     s->n_process = 0;
     s->steady = 0;
-    s->ev_n = 0;
+    clear_events(s);
     s->plugin_name[0] = '\0';
+#ifdef CLAP_GRAPH_ISOLATION
+    s->graph_id[0] = '\0';
+#endif
     free(s->plugin_path);
     s->plugin_path = NULL;
     unload(s);
+}
+
+static void clap_host_close_ctx(state_t *s) {
+#ifdef CLAP_GRAPH_ISOLATION
+    if (s->worker) {
+        struct isolation_status status;
+        char detail[CLAP_ISOLATION_ERROR_BYTES];
+        ERR[0] = '\0';
+        if (clap_isolation_close(s->worker, s->timeout_ms, &status, detail) != 0)
+            graph_error("close", status, detail);
+        discard_graph_worker(s);
+        return;
+    }
+#endif
+    if (s->plugin) {
+        if (s->open) s->plugin->stop_processing(s->plugin);
+        s->plugin->deactivate(s->plugin);
+        s->plugin->destroy(s->plugin);
+    }
+    reset_host_state(s);
 }
 
 static const char *clap_host_plugin_name_ctx(state_t *s) { return s->plugin_name; }
@@ -821,6 +926,9 @@ static const char *clap_host_plugin_name_ctx(state_t *s) { return s->plugin_name
 /* The open plugin's own id out of the descriptor cache, so a driver can
  * check it opened what it meant to -- "" when nothing is open. */
 static const char *clap_host_plugin_id_ctx(state_t *s) {
+#ifdef CLAP_GRAPH_ISOLATION
+    if (s->worker) return s->graph_id;
+#endif
     return s->open ? s->desc[s->open_index].id : "";
 }
 static const char *clap_host_plugin_path_ctx(state_t *s) {
@@ -855,6 +963,15 @@ static double clap_host_param_default_ctx(state_t *s, long i) { return pidx(s, i
 static const char *clap_host_param_name_ctx(state_t *s, long i) { return pidx(s, i) ? s->p_name[i] : ""; }
 
 static double clap_host_param_value_ctx(state_t *s, double param_id) {
+#ifdef CLAP_GRAPH_ISOLATION
+    if (s->worker) {
+        if (!isfinite(param_id) || param_id < 0 || param_id >= UINT32_MAX || floor(param_id) != param_id)
+            return NAN;
+        struct request query = { .operation = GRAPH_PARAM, .parameter_id = param_id };
+        if (!graph_command(s, query, "read parameter")) return NAN;
+        return s->worker->audio->query_value;
+    }
+#endif
     if (!s->open || !s->params) return NAN;
     double out = NAN;
     if (!s->params->get_value(s->plugin, (clap_id)(uint32_t)param_id, &out)) return NAN;
@@ -862,6 +979,12 @@ static double clap_host_param_value_ctx(state_t *s, double param_id) {
 }
 
 static double clap_host_latency_ctx(state_t *s) {
+#ifdef CLAP_GRAPH_ISOLATION
+    if (s->worker) {
+        if (!graph_command(s, (struct request){ .operation = GRAPH_LATENCY }, "read latency")) return NAN;
+        return s->worker->audio->query_value;
+    }
+#endif
     if (!s->open || !s->latency) return 0.0;
     return (double)s->latency->get(s->plugin);
 }
@@ -876,7 +999,11 @@ static long clap_host_n_process_ctx(state_t *s)   { return s->n_process; }
 
 static void clap_host_reset_counters_ctx(state_t *s) {
     s->n_process = 0;
+#ifdef CLAP_GRAPH_ISOLATION
+    if (s == &DEFAULT_STATE) s->steady = 0;
+#else
     s->steady = 0;
+#endif
     s->restart_reqs = s->process_reqs = s->callback_reqs = 0;
     s->out_ev_dropped = 0;
 }
@@ -898,7 +1025,7 @@ static double clap_in_fill_ctx(state_t *s, const double *samples, long n, long c
     for (long i = n; i < s->block; i++)
         for (long c = 0; c < s->chan; c++) s->in[c][i] = 0.0f;
     s->in_n = n;
-    s->ev_n = 0;                     /* a new block, so any pending chain is void */
+    clear_events(s);
     return (s->in_token = next_token(s, s->in_token));
 }
 
@@ -925,7 +1052,7 @@ static double clap_in_tone_ctx(state_t *s, double t, double waveform, double fre
         for (long c = 0; c < s->chan; c++) s->in[c][i] = (float)v;
     }
     s->in_n = s->block;
-    s->ev_n = 0;                     /* a new block, so any pending chain is void */
+    clear_events(s);
     return (s->in_token = next_token(s, s->in_token));
 }
 
@@ -943,6 +1070,9 @@ static double clap_in_sample_ctx(state_t *s, double dep, double i, double ch) {
 
 static int queue_param(state_t *s, double id, double val) {
     if (!(id >= 0.0) || s->ev_n >= EV_MAX) return 0;
+#ifdef CLAP_GRAPH_ISOLATION
+    if (s->worker && id >= (double)UINT32_MAX + 1.0) return 0;
+#endif
     if (isnan(val)) return 0;
     clap_event_param_value_t *e = &s->ev[s->ev_n];
     memset(e, 0, sizeof *e);
@@ -982,12 +1112,18 @@ static double clap_set_param_ctx(state_t *s, double dep, double id, double value
     if (isnan(value)) return NAN;
     /* Only what changed, the same rule clap_process_ctx(s)'s slots follow: a
      * held parameter is one event on the first block and none after. */
-    if (isnan(s->sent_val[k]) || s->sent_val[k] != value) {
-        if (!queue_param(s, id, value)) {
-            set_err("parameter event queue full (%d) driving id %g", EV_MAX, id);
+    uint32_t queued = s->queued_parameter_event[k];
+    double previous = queued ? s->ev[queued - 1].value : s->sent_val[k];
+    if (isnan(previous) || previous != value) {
+        uint32_t chain_limit = EV_MAX;
+#ifdef CLAP_GRAPH_ISOLATION
+        if (s != &DEFAULT_STATE) chain_limit = EV_MAX - CLAP_HOST_PARAM_SLOTS;
+#endif
+        if (s->ev_n >= chain_limit || !queue_param(s, id, value)) {
+            set_err("parameter event queue full (%u) driving id %g", chain_limit, id);
             return NAN;
         }
-        s->sent_val[k] = value;
+        s->queued_parameter_event[k] = s->ev_n;
     }
     return dep;
 }
@@ -1013,9 +1149,10 @@ static double clap_expect_id_ctx(state_t *s, double dep, double index, double id
                 want, s->plugin_name, s->open_index);
         return NAN;
     }
-    if (clap_id_fingerprint(s->desc[s->open_index].id) != id_fingerprint) {
+    const char *id = clap_host_plugin_id_ctx(s);
+    if (clap_id_fingerprint(id) != id_fingerprint) {
         set_err("expected a different plugin than '%s' (%s), which is open",
-                s->plugin_name, s->desc[s->open_index].id);
+                s->plugin_name, id);
         return NAN;
     }
     return dep;
@@ -1023,27 +1160,7 @@ static double clap_expect_id_ctx(state_t *s, double dep, double index, double id
 
 static long clap_host_open_index_ctx(state_t *s) { return s->open ? s->open_index : -1; }
 
-static double clap_process_ctx(state_t *s, double dep,
-                    double id0, double v0, double id1, double v1,
-                    double id2, double v2, double id3, double v3) {
-    if (!s->open) { set_err("no plugin is open"); return NAN; }
-    if (!token_matches(s, dep, s->in_token) || s->in_token == 0) return NAN;
-
-    /* Only send what changed: a held parameter is one event on the first
-     * block and none after. */
-    const double ids[CLAP_HOST_PARAM_SLOTS]  = { id0, id1, id2, id3 };
-    const double vals[CLAP_HOST_PARAM_SLOTS] = { v0,  v1,  v2,  v3  };
-    for (int i = 0; i < CLAP_HOST_PARAM_SLOTS; i++) {
-        if (!(ids[i] >= 0.0)) { s->slot_id[i] = -1.0; s->slot_val[i] = NAN; continue; }
-        int changed = (s->slot_id[i] != ids[i]) || isnan(s->slot_val[i]) ||
-                      (s->slot_val[i] != vals[i]);
-        if (changed) {
-            queue_param(s, ids[i], vals[i]);
-            s->slot_id[i]  = ids[i];
-            s->slot_val[i] = vals[i];
-        }
-    }
-
+static double process_open_block(state_t *s) {
     if (s->n_in_aux) memset(s->aux_in, 0, (size_t)s->block * sizeof(float));
 
     clap_process_t pr;
@@ -1063,7 +1180,15 @@ static double clap_process_ctx(state_t *s, double dep,
     clap_process_status st = s->plugin->process(s->plugin, &pr);
     s->n_process++;
     s->steady += s->block;
-    s->ev_n = 0;                     /* consumed; the next block starts empty */
+#ifdef CLAP_GRAPH_ISOLATION
+    if (st == CLAP_PROCESS_ERROR && s != &DEFAULT_STATE) {
+        /* A failed callback can have consumed only part of its input events. */
+        init_parameter_values(s);
+        clear_events(s);
+        s->out_token = 0;
+    }
+#endif
+    consume_events(s);
 
     if (st == CLAP_PROCESS_ERROR) {
         set_err("plugin '%s' returned CLAP_PROCESS_ERROR", s->plugin_name);
@@ -1083,6 +1208,45 @@ static double clap_process_ctx(state_t *s, double dep,
     s->out_n = s->block;
     return (s->out_token = next_token(s, s->out_token));
 }
+
+static double clap_process_ctx(state_t *s, double dep,
+                    double id0, double v0, double id1, double v1,
+                    double id2, double v2, double id3, double v3) {
+    if (!s->open) { set_err("no plugin is open"); return NAN; }
+    if (!token_matches(s, dep, s->in_token) || s->in_token == 0) return NAN;
+
+    /* A held slot sends one event on its first block and each change. */
+    const double ids[CLAP_HOST_PARAM_SLOTS]  = { id0, id1, id2, id3 };
+    const double vals[CLAP_HOST_PARAM_SLOTS] = { v0,  v1,  v2,  v3  };
+    for (int i = 0; i < CLAP_HOST_PARAM_SLOTS; i++) {
+        if (!(ids[i] >= 0.0)) { s->slot_id[i] = -1.0; s->slot_val[i] = NAN; continue; }
+        int changed = (s->slot_id[i] != ids[i]) || isnan(s->slot_val[i]) ||
+                      (s->slot_val[i] != vals[i]);
+        if (changed) {
+            queue_param(s, ids[i], vals[i]);
+            s->slot_id[i]  = ids[i];
+            s->slot_val[i] = vals[i];
+        }
+    }
+#ifdef CLAP_GRAPH_ISOLATION
+    if (s->worker) return graph_render(s);
+#endif
+    return process_open_block(s);
+}
+
+#ifdef CLAP_ISOLATED_WORKER
+double clap_host_process_graph_events(double token, const struct parameter_update *updates, uint32_t count) {
+    state_t *s = &DEFAULT_STATE;
+    if (!s->open || !token_matches(s, token, s->in_token) || s->in_token == 0) return NAN;
+    for (uint32_t i = 0; i < count; i++) {
+        if (!queue_param(s, updates[i].id, updates[i].value)) {
+            set_err("invalid CLAP graph parameter event");
+            return NAN;
+        }
+    }
+    return process_open_block(s);
+}
+#endif
 
 /* ---------------------------------------------------------------- *
  * 10. The output block
@@ -1373,32 +1537,118 @@ double clap_out_valid_for(double handle, double dep) {
     return clap_out_valid_ctx(s, dep);
 }
 
-/* Allocate only at open, never on the audio path. */
-double clap_host_open_instance(const char *path, const char *plugin_id,
-                               double sample_rate, double block_size, double channels) {
+static state_t *allocate_instance(double sample_rate, double block_size, double channels) {
     if (!isfinite(sample_rate) || sample_rate <= 0 ||
         !isfinite(block_size) || block_size < 1 || block_size > CLAP_HOST_MAX_BLOCK ||
         floor(block_size) != block_size || !isfinite(channels) || channels < 1 ||
         channels > CLAP_HOST_MAX_CHAN || floor(channels) != channels) {
         set_err("invalid CLAP instance sample rate, block size or channel count");
-        return NAN;
+        return NULL;
     }
     if (NEXT_HANDLE >= 9007199254740991.0) {
         set_err("CLAP instance handle space exhausted");
-        return NAN;
+        return NULL;
     }
     state_t *s = (state_t *)calloc(1, sizeof *s);
-    if (!s) { set_err("out of memory opening CLAP instance"); return NAN; }
-    if (clap_host_open_ctx(s, path, plugin_id, sample_rate, block_size, channels)) {
-        free(s->desc);
-        free(s);
-        return NAN;
-    }
+    if (!s) set_err("out of memory opening CLAP instance");
+    return s;
+}
+
+static double link_instance(state_t *s) {
     s->handle = ++NEXT_HANDLE;
     s->next = INSTANCES;
     INSTANCES = s;
     return s->handle;
 }
+
+double clap_host_open_instance(const char *path, const char *plugin_id,
+                               double sample_rate, double block_size, double channels) {
+    state_t *s = allocate_instance(sample_rate, block_size, channels);
+    if (!s) return NAN;
+    if (clap_host_open_ctx(s, path, plugin_id, sample_rate, block_size, channels)) {
+        free(s->desc);
+        free(s);
+        return NAN;
+    }
+    return link_instance(s);
+}
+
+#ifdef CLAP_GRAPH_ISOLATION
+static int read_graph_metadata(state_t *s, const uint32_t *ids, int count) {
+    if (count > CLAP_HOST_MAX_PARAMS) {
+        set_err("isolated CLAP open: too many parameters");
+        return 0;
+    }
+    const struct graph_metadata *graph = &s->worker->audio->graph;
+    if (!graph->plugin.id[0] || graph->plugin.id[CLAP_HOST_DESC_STR - 1] ||
+        graph->plugin.name[CLAP_HOST_DESC_STR - 1] || graph->index < 0 ||
+        graph->index >= CLAP_ISOLATION_MAX_DESCRIPTORS) {
+        set_err("isolated CLAP open: invalid plugin descriptor");
+        return 0;
+    }
+    memcpy(s->graph_id, graph->plugin.id, sizeof s->graph_id);
+    memcpy(s->plugin_name, graph->plugin.name, sizeof s->plugin_name);
+    s->open_index = graph->index;
+    s->n_in_chan = graph->audio_in;
+    s->n_out_chan = graph->audio_out;
+    for (int i = 0; i < count; i++) {
+        if (ids[i] == UINT32_MAX || param_pos(s, (double)ids[i]) >= 0) {
+            set_err("isolated CLAP open: invalid or duplicate parameter id");
+            return 0;
+        }
+        s->p_id[i] = (double)ids[i];
+        s->p_min[i] = graph->parameters[i].min;
+        s->p_max[i] = graph->parameters[i].max;
+        s->p_def[i] = graph->parameters[i].initial;
+        memcpy(s->p_name[i], graph->parameters[i].name, sizeof s->p_name[i]);
+        s->p_name[i][sizeof s->p_name[i] - 1] = '\0';
+        s->n_params++;
+    }
+    return 1;
+}
+
+double clap_host_open_isolated_instance(
+        const char *worker, const char *path, const char *plugin_id,
+        double sample_rate, double block_size, double channels, int timeout_ms) {
+    ERR[0] = '\0';
+    if (!worker || worker[0] != '/' || !path || path[0] != '/' || timeout_ms <= 0) {
+        set_err("isolated CLAP requires absolute worker and bundle paths and a positive timeout in milliseconds");
+        return NAN;
+    }
+    state_t *s = allocate_instance(sample_rate, block_size, channels);
+    if (!s) return NAN;
+    s->plugin_path = strdup(path);
+    if (!s->plugin_path) {
+        set_err("out of memory recording the bundle path");
+        free(s);
+        return NAN;
+    }
+    char detail[CLAP_ISOLATION_ERROR_BYTES];
+    s->worker = clap_isolation_start(worker, path, plugin_id ? plugin_id : "", detail);
+    if (!s->worker) {
+        set_err("isolated CLAP open: %s", detail);
+    } else {
+        uint32_t ids[ISOLATION_MAX_PARAMS];
+        struct isolation_status status;
+        int count = clap_isolation_open(s->worker, sample_rate, (uint32_t)block_size, (uint32_t)channels,
+                                        timeout_ms, ids, &status, detail);
+        if (count < 0) graph_error("open", status, detail);
+        else if (read_graph_metadata(s, ids, count)) {
+            s->sample_rate = sample_rate;
+            s->block = (long)block_size;
+            s->chan = (long)channels;
+            s->timeout_ms = timeout_ms;
+            init_parameter_values(s);
+            s->open = 1;
+            return link_instance(s);
+        }
+        discard_graph_worker(s);
+    }
+    free(s->plugin_path);
+    free(s);
+    return NAN;
+}
+#endif
 
 void clap_host_close_instance(double handle) {
     state_t **link = &INSTANCES;
@@ -1413,7 +1663,7 @@ void clap_host_close_instance(double handle) {
 
 double clap_in_copy_for(double destination, double source, double dep) {
     state_t *dst = instance(destination), *src = instance(source);
-    if (!dst || !src || !out_ok(src, dep)) return NAN;
+    if (!dst || !dst->open || !src || !out_ok(src, dep)) return NAN;
     if (dst->block != src->block || dst->chan != src->chan ||
         dst->sample_rate != src->sample_rate) {
         set_err("CLAP chain requires equal block size, channels and sample rate");
@@ -1422,6 +1672,6 @@ double clap_in_copy_for(double destination, double source, double dep) {
     for (long c = 0; c < dst->chan; c++)
         memcpy(dst->in[c], src->out[c], (size_t)dst->block * sizeof(float));
     dst->in_n = dst->block;
-    dst->ev_n = 0;
+    clear_events(dst);
     return (dst->in_token = next_token(dst, dst->in_token));
 }
