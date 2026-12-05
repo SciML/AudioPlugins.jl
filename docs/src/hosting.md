@@ -498,8 +498,9 @@ instance keeps the plugin state between blocks. Use the do-block form or call
 This offline Julia API supports x86_64 Linux and Windows. Linux needs
 kernel 5.3 or newer with working pidfds, glibc 2.34 or newer, and a GCC- or
 Clang-compatible C11 compiler. Windows needs Windows 10 or later and a
-MinGW-compatible compiler. The API builds the shipped C worker and client
-once per Julia process on first use in an executable Scratch directory.
+C11 compiler with MinGW-w64 8 or newer headers. The API builds the shipped C
+worker and client once per Julia process on first use in an executable Scratch
+directory.
 The Julia caller and worker exchange audio through a shared mapping.
 On Linux, plugin stdout and stderr use the caller's standard streams.
 
@@ -509,12 +510,14 @@ observed exit status or signal. A failed processing session discards plugin
 state and in-flight output. Start a new instance to retry. On Linux, cleanup
 manages the direct worker through its pidfd. If signal delivery fails, the
 client releases the parent IPC, makes a nonblocking attempt to reap the
-child, and reports an IPC error. On Windows, the worker belongs to a job object
-and the client observes exit through the worker's process handle. The worker
-can still be alive in that case. Leave child reaping to the isolation
+child, and reports an IPC error. The Linux worker can still be alive after
+signal delivery fails. Leave child reaping to the isolation
 client. If another reaper collects a worker, its exit status can be
-unavailable, and a fast startup exit can fail during launch. Plugin-created
-processes have their own lifetimes.
+unavailable, and a fast startup exit can fail during launch. On Linux,
+plugin-created processes have their own lifetimes.
+
+On Windows, the client monitors the worker's process handle. Closing the
+last handle to the job object terminates processes still assigned to the job.
 
 The worker runs with the caller's privileges and uses the same machine and
 filesystem. Isolation provides crash containment for offline CLAP on the

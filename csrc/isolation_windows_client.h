@@ -7,6 +7,10 @@
 #include <objbase.h>
 #include <wchar.h>
 
+#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
+#define PROC_THREAD_ATTRIBUTE_JOB_LIST ProcThreadAttributeValue(ProcThreadAttributeJobList, FALSE, TRUE, FALSE)
+#endif
+
 int64_t monotonic_ms(void) { return (int64_t)GetTickCount64(); }
 
 static DWORD remaining_ms(int64_t deadline) {

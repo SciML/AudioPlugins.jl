@@ -58,7 +58,7 @@ end
 The first opt-in call builds the shipped helper and client in Scratch.
 It needs a compatible C compiler. Linux requires glibc 2.34 or newer and
 kernel 5.3 or newer with pidfds. Windows requires Windows 10 or later and a
-MinGW-compatible compiler.
+C11 compiler with MinGW-w64 8 or newer headers.
 On a worker failure the caller receives an `IsolatedClapError` and the worker's
 plugin state is discarded. The worker runs with the caller's privileges.
 The default API uses in-process hosting.
