@@ -26,6 +26,7 @@
 #include "../../csrc/vendor/lv2/atom/atom.h"
 #include "../../csrc/vendor/lv2/atom/util.h"
 #include "../../csrc/vendor/lv2/midi/midi.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -53,7 +54,19 @@ static LV2_Handle instantiate(const LV2_Descriptor *d, double rate,
     }
     return s;
 }
-static void cleanup(LV2_Handle h) { free(h); }
+static void record_teardown(int stage) {
+    const char *path = getenv("AP_LV2_TEST_ATOM_TEARDOWN");
+    if (!path) return;
+    FILE *file = fopen(path, "ab");
+    if (!file) return;
+    fputc(stage, file);
+    fclose(file);
+}
+
+static void cleanup(LV2_Handle h) {
+    record_teardown('C');
+    free(h);
+}
 static const void *extension_data(const char *uri) { (void)uri; return NULL; }
 
 static void connect_notegain(LV2_Handle h, uint32_t port, void *data) {
@@ -70,7 +83,10 @@ static void connect_notegain(LV2_Handle h, uint32_t port, void *data) {
 static void activate_notegain(LV2_Handle h) {
     ((inst_t *)h)->gain = 0.0f;
 }
-static void deactivate(LV2_Handle h) { (void)h; }
+static void deactivate(LV2_Handle h) {
+    (void)h;
+    record_teardown('D');
+}
 
 static void run_notegain(LV2_Handle h, uint32_t n) {
     inst_t *s = (inst_t *)h;

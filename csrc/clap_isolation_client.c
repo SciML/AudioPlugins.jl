@@ -170,6 +170,27 @@ struct result exchange(struct worker *worker, struct request request, int timeou
     return result;
 }
 
+void isolation_graph_error(char *buffer, size_t size, const char *format,
+                           const char *operation, struct isolation_status status, const char *detail) {
+    char reason[80];
+    switch (status.outcome) {
+    case WORKER_EXIT:
+        if (status.signal) snprintf(reason, sizeof reason, "worker signal %d", status.signal);
+        else if (status.exit_code >= 0) snprintf(reason, sizeof reason, "worker exit %d", status.exit_code);
+        else snprintf(reason, sizeof reason, "worker exited");
+        break;
+    case DEADLINE:
+        snprintf(reason, sizeof reason, "timed out");
+        break;
+    case HOST_ERROR:
+        snprintf(reason, sizeof reason, "host error");
+        break;
+    default:
+        snprintf(reason, sizeof reason, "IPC error");
+    }
+    snprintf(buffer, size, "isolated %s %s: %s%s%s", format, operation, reason, *detail ? ": " : "", detail);
+}
+
 int isolation_command(struct worker *worker, struct request request, int timeout_ms, int maximum,
                       struct isolation_status *status, char *error) {
     struct result result = exchange(worker, request, timeout_ms);

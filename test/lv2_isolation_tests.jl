@@ -8,5 +8,6 @@ using AudioPlugins, Test
         @test success(run(ignorestatus(command)))
     else
         @test_throws ArgumentError IsolatedLv2Instance("")
+        @test_throws ArgumentError build_lv2_graph_isolation!(@__DIR__)
     end
 end

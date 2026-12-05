@@ -2,6 +2,7 @@
 #include "lv2_host.h"
 
 #include <math.h>
+#include <string.h>
 
 _Static_assert(LV2_HOST_MAX_BLOCK <= CLAP_HOST_MAX_BLOCK, "LV2 block exceeds isolation IPC capacity");
 _Static_assert(LV2_HOST_MAX_CHAN <= CLAP_HOST_MAX_CHAN, "LV2 channels exceed isolation IPC capacity");
@@ -19,6 +20,31 @@ static long open_plugin(struct isolation_buffers *audio, const struct request *r
         if (!(id >= 0 && id < LV2_HOST_MAX_PORTS) || trunc(id) != id) return -1;
         audio->parameter_ids[i] = (uint32_t)id;
     }
+#ifdef LV2_GRAPH_WORKER
+    struct lv2_graph_metadata *graph = &audio->lv2_graph;
+    snprintf(graph->uri, sizeof graph->uri, "%s", lv2_host_plugin_uri());
+    snprintf(graph->name, sizeof graph->name, "%s", lv2_host_plugin_name());
+    graph->index = -1;
+    for (long i = 0; ; i++) {
+        const char *candidate = lv2_host_scan_uri(i);
+        if (!*candidate) break;
+        if (strcmp(candidate, graph->uri) == 0) {
+            graph->index = i;
+            break;
+        }
+    }
+    graph->audio_in = (long)lv2_host_n_audio_in();
+    graph->audio_out = (long)lv2_host_n_audio_out();
+    graph->atom_ports = (long)lv2_host_n_atom_ports();
+    for (long i = 0; i < count; i++) {
+        struct graph_parameter *param = &graph->parameters[i];
+        param->min = lv2_host_param_min(i);
+        param->max = lv2_host_param_max(i);
+        param->initial = lv2_host_param_default(i);
+        snprintf(param->name, sizeof param->name, "%s", lv2_host_param_name(i));
+        snprintf(graph->symbols[i], sizeof graph->symbols[i], "%s", lv2_host_param_symbol(i));
+    }
+#endif
     return count;
 }
 
@@ -43,7 +69,30 @@ static int process_block(struct isolation_buffers *audio, const struct request *
     return 0;
 }
 
+#ifdef LV2_GRAPH_WORKER
+static int graph_command(struct isolation_buffers *audio, const struct request *request) {
+    switch (request->operation) {
+    case GRAPH_PARAM:
+        audio->query_value = lv2_host_param_value(request->parameter_id);
+        return 0;
+    case GRAPH_PORT:
+        audio->query_value = lv2_host_port_value(request->parameter_id);
+        return 0;
+    case GRAPH_LATENCY:
+        audio->query_value = lv2_host_latency();
+        return 0;
+    default:
+        return -1;
+    }
+}
+#endif
+
 int main(int argc, char **argv) {
-    const struct isolation_host host = { NULL, open_plugin, process_block, lv2_host_close, lv2_host_last_error, NULL };
+    const struct isolation_host host = {
+        .open = open_plugin, .process = process_block, .close = lv2_host_close, .last_error = lv2_host_last_error,
+#ifdef LV2_GRAPH_WORKER
+        .graph_command = graph_command,
+#endif
+    };
     return isolation_worker_main(argc, argv, &host);
 }

@@ -4,6 +4,10 @@
 
 #define LV2_HOST_BUILD 1
 #include "lv2_host.h"
+#ifdef LV2_GRAPH_ISOLATION
+#  include "clap_isolation.h"
+#  include <float.h>
+#endif
 /* Through the include path rather than by relative path, so that lilv.h
  * (which includes <lv2/core/lv2.h> itself) and this file resolve to the
  * same copy: build with -I csrc/vendor to use the vendored headers. */
@@ -103,6 +107,10 @@ typedef struct state {
     const LilvPlugins *plugins;      /* owned by the world */
     const LilvPlugin *plugin;        /* owned by the world */
     LilvInstance     *inst;
+#ifdef LV2_GRAPH_ISOLATION
+    struct worker *worker;
+    int timeout_ms;
+#endif
 
     struct state *next;
     double handle;
@@ -730,7 +738,7 @@ static int lv2_host_open_ctx(state_t *st, const char *lv2_path, const char *uri,
     return 0;
 }
 
-static void lv2_host_close_ctx(state_t *st) {
+static void reset_host_state(state_t *st) {
     free_world_ctx(st);
     for (uint32_t i = 0; i < st->urids.count; i++) free(st->urids.uris[i]);
     st->urids.count = 0;
@@ -755,6 +763,68 @@ static void lv2_host_close_ctx(state_t *st) {
     /* The descriptor cache survives a failed open, as in clap_host.c. */
 }
 
+#ifdef LV2_GRAPH_ISOLATION
+static void discard_graph_worker(state_t *st) {
+    int error = clap_isolation_dispose(st->worker);
+    st->worker = NULL;
+    reset_host_state(st);
+    if (error) {
+        char primary[sizeof ERR];
+        memcpy(primary, ERR, sizeof primary);
+        set_err("%.380s; worker cleanup failed: %s", primary, strerror(error));
+    }
+}
+
+static int graph_command(state_t *st, struct request request, const char *operation) {
+    struct isolation_status status;
+    char detail[CLAP_ISOLATION_ERROR_BYTES];
+    if (isolation_command(st->worker, request, st->timeout_ms, 0, &status, detail) == 0) return 1;
+    isolation_graph_error(ERR, sizeof ERR, "LV2", operation, status, detail);
+    discard_graph_worker(st);
+    return 0;
+}
+
+static double graph_render(state_t *st) {
+    struct isolation_buffers *audio = st->worker->audio;
+    for (long i = 0; i < st->block; i++)
+        for (long c = 0; c < st->chan; c++) audio->input[i * st->chan + c] = st->in[c][i];
+    struct request process = { .operation = PROCESS };
+    for (long i = 0; i < st->n_params; i++) {
+        long port = st->p_port[i];
+        if (st->queued[port])
+            audio->updates[process.n_updates++] = (struct parameter_update){ (double)port, st->pending[port] };
+    }
+    if (!graph_command(st, process, "process")) return NAN;
+    memset(st->queued, 0, sizeof st->queued);
+    st->n_process++;
+    for (long i = 0; i < st->block; i++)
+        for (long c = 0; c < st->chan; c++) st->out[c][i] = (float)audio->output[i * st->chan + c];
+    st->out_n = st->block;
+    return (st->out_token = next_token(st, st->out_token));
+}
+
+static double graph_query(state_t *st, enum operation operation, double port) {
+    struct request query = { .operation = operation, .parameter_id = port };
+    if (!graph_command(st, query, "read control or latency")) return NAN;
+    return st->worker->audio->query_value;
+}
+#endif
+
+static void lv2_host_close_ctx(state_t *st) {
+#ifdef LV2_GRAPH_ISOLATION
+    if (st->worker) {
+        struct isolation_status status;
+        char detail[CLAP_ISOLATION_ERROR_BYTES];
+        ERR[0] = '\0';
+        if (clap_isolation_close(st->worker, st->timeout_ms, &status, detail) != 0)
+            isolation_graph_error(ERR, sizeof ERR, "LV2", "close", status, detail);
+        discard_graph_worker(st);
+        return;
+    }
+#endif
+    reset_host_state(st);
+}
+
 static const char *lv2_host_plugin_name_ctx(state_t *st) { return st->plugin_name; }
 static const char *lv2_host_plugin_uri_ctx(state_t *st) { return st->plugin_uri; }
 
@@ -773,6 +843,10 @@ static const char *lv2_host_param_symbol_ctx(state_t *st, long i) { return pidx_
 
 static double lv2_host_param_value_ctx(state_t *st, double port_index) {
     if (!st->open || !isfinite(port_index)) return NAN;
+#ifdef LV2_GRAPH_ISOLATION
+    if (st->worker)
+        return fabs(port_index) <= LV2_HOST_MAX_PORTS ? graph_query(st, GRAPH_PARAM, port_index) : NAN;
+#endif
     long k = (long)(port_index + 0.5);
     if (k < 0 || k >= st->n_ports || !st->is_ctrl_in[k]) return NAN;
     return (double)st->ctrl[k];
@@ -780,6 +854,10 @@ static double lv2_host_param_value_ctx(state_t *st, double port_index) {
 
 static double lv2_host_port_value_ctx(state_t *st, double port_index) {
     if (!st->open || !isfinite(port_index)) return NAN;
+#ifdef LV2_GRAPH_ISOLATION
+    if (st->worker)
+        return fabs(port_index) <= LV2_HOST_MAX_PORTS ? graph_query(st, GRAPH_PORT, port_index) : NAN;
+#endif
     long k = (long)(port_index + 0.5);
     if (k < 0 || k >= st->n_ports || (!st->is_ctrl_in[k] && !st->is_ctrl_out[k])) return NAN;
     return (double)st->ctrl[k];
@@ -816,6 +894,9 @@ static double lv2_host_atom_port_size_ctx(state_t *st, double i) {
 }
 
 static double lv2_host_latency_ctx(state_t *st) {
+#ifdef LV2_GRAPH_ISOLATION
+    if (st->worker) return graph_query(st, GRAPH_LATENCY, 0);
+#endif
     if (!st->open || st->latency_port < 0) return 0.0;
     return (double)st->ctrl[st->latency_port];
 }
@@ -1047,17 +1128,29 @@ static double lv2_process_ctx(state_t *st, double dep,
      * instead of replaying queued events. */
     st->in_armed = 0;
 
-    for (long k = 0; k < LV2_HOST_MAX_PORTS; k++) {
-        if (st->queued[k]) st->ctrl[k] = (float)st->pending[k];
-        st->queued[k] = 0;
-    }
-
     const double ids[LV2_HOST_PARAM_SLOTS]  = { id0, id1, id2, id3 };
     const double vals[LV2_HOST_PARAM_SLOTS] = { v0,  v1,  v2,  v3  };
     for (int i = 0; i < LV2_HOST_PARAM_SLOTS; i++) {
-        if (!isfinite(ids[i]) || !(ids[i] >= 0.0) || isnan(vals[i])) continue;
+        if (!(ids[i] >= 0.0 && ids[i] < st->n_ports) || isnan(vals[i])) continue;
         long k = (long)(ids[i] + 0.5);
-        if (k < st->n_ports && st->is_ctrl_in[k]) st->ctrl[k] = (float)vals[i];
+        if (k < st->n_ports && st->is_ctrl_in[k]) {
+#ifdef LV2_GRAPH_ISOLATION
+            if (st->worker && fabs(vals[i]) > FLT_MAX) {
+                set_err("isolated LV2 control value must fit in Float32");
+                return NAN;
+            }
+#endif
+            st->pending[k] = vals[i];
+            st->queued[k] = 1;
+        }
+    }
+#ifdef LV2_GRAPH_ISOLATION
+    if (st->worker) return graph_render(st);
+#endif
+
+    for (long k = 0; k < LV2_HOST_MAX_PORTS; k++) {
+        if (st->queued[k]) st->ctrl[k] = (float)st->pending[k];
+        st->queued[k] = 0;
     }
 
     for (long s = 0; s < st->n_atom; s++)
@@ -1416,26 +1509,129 @@ long lv2_host_open_index_for(double handle) {
     return st && st->open ? st->open_index : -1;
 }
 
-double lv2_host_open_instance(const char *path, const char *id,
-                              double rate, double block, double channels) {
+static state_t *allocate_instance(double rate, double block, double channels) {
     if (!isfinite(rate) || rate <= 0 || !isfinite(block) || block < 1 ||
         block > LV2_HOST_MAX_BLOCK || floor(block) != block ||
         !isfinite(channels) || channels < 1 || channels > LV2_HOST_MAX_CHAN || floor(channels) != channels ||
         NEXT_HANDLE >= 9007199254740991.0) {
-        set_err("invalid LV2 instance configuration"); return NAN;
+        set_err("invalid LV2 instance configuration"); return NULL;
     }
     state_t *st = (state_t *)calloc(1, sizeof(state_t));
-    if (!st) { set_err("out of memory opening LV2 instance"); return NAN; }
+    if (!st) { set_err("out of memory opening LV2 instance"); return NULL; }
     st->handle = ++NEXT_HANDLE;
+    return st;
+}
+
+static double link_instance(state_t *st) {
+    st->next = INSTANCES;
+    INSTANCES = st;
+    return st->handle;
+}
+
+double lv2_host_open_instance(const char *path, const char *id,
+                              double rate, double block, double channels) {
+    state_t *st = allocate_instance(rate, block, channels);
+    if (!st) return NAN;
     if (lv2_host_open_ctx(st, path, id, rate, block, channels)) {
         lv2_host_close_ctx(st);
         free(st->desc); free(st);
         return NAN;
     }
-    st->next = INSTANCES;
-    INSTANCES = st;
-    return st->handle;
+    return link_instance(st);
 }
+
+#ifdef LV2_GRAPH_ISOLATION
+static void close_rejected_graph_worker(state_t *st) {
+    char rejection[sizeof ERR];
+    memcpy(rejection, ERR, sizeof rejection);
+    lv2_host_close_ctx(st);
+    if (*ERR) {
+        char close_error[sizeof ERR];
+        memcpy(close_error, ERR, sizeof close_error);
+        set_err("%.240s; %.260s", rejection, close_error);
+    } else {
+        set_err("%s", rejection);
+    }
+}
+
+static int read_graph_metadata(state_t *st, const uint32_t *ids, int count) {
+    const struct lv2_graph_metadata *graph = &st->worker->audio->lv2_graph;
+    if (graph->atom_ports) {
+        set_err("isolated LV2 graph hosting requires audio and control ports");
+        return 0;
+    }
+    if (!graph->uri[0] || graph->uri[sizeof graph->uri - 1] ||
+        graph->name[sizeof graph->name - 1] || graph->index < 0 ||
+        graph->audio_in < 0 || graph->audio_in > LV2_HOST_MAX_PORTS ||
+        graph->audio_out < 0 || graph->audio_out > LV2_HOST_MAX_PORTS) {
+        set_err("isolated LV2 open: invalid plugin descriptor");
+        return 0;
+    }
+    memcpy(st->plugin_uri, graph->uri, sizeof st->plugin_uri);
+    memcpy(st->plugin_name, graph->name, sizeof st->plugin_name);
+    st->open_index = graph->index;
+    st->n_audio_in = graph->audio_in;
+    st->n_audio_out = graph->audio_out;
+    st->n_ports = LV2_HOST_MAX_PORTS;
+    for (int i = 0; i < count; i++) {
+        uint32_t port = ids[i];
+        if (port >= LV2_HOST_MAX_PORTS || st->is_ctrl_in[port]) {
+            set_err("isolated LV2 open: invalid or duplicate control port");
+            return 0;
+        }
+        st->is_ctrl_in[port] = 1;
+        st->p_port[i] = port;
+        st->p_min[i] = graph->parameters[i].min;
+        st->p_max[i] = graph->parameters[i].max;
+        st->p_def[i] = graph->parameters[i].initial;
+        memcpy(st->p_name[i], graph->parameters[i].name, sizeof st->p_name[i]);
+        memcpy(st->p_sym[i], graph->symbols[i], sizeof st->p_sym[i]);
+        st->p_name[i][sizeof st->p_name[i] - 1] = '\0';
+        st->p_sym[i][sizeof st->p_sym[i] - 1] = '\0';
+    }
+    st->n_params = count;
+    return 1;
+}
+
+double lv2_host_open_isolated_instance(const char *worker, const char *path, const char *uri,
+                                       double rate, double block, double channels, int timeout_ms) {
+    ERR[0] = '\0';
+    if (!worker || worker[0] != '/' || timeout_ms <= 0 ||
+        (uri && strlen(uri) >= sizeof ((state_t *)0)->plugin_uri)) {
+        set_err("isolated LV2 requires an absolute worker path, a URI of at most 511 bytes and a positive timeout");
+        return NAN;
+    }
+    state_t *st = allocate_instance(rate, block, channels);
+    if (!st) return NAN;
+    st->timeout_ms = timeout_ms;
+    char detail[CLAP_ISOLATION_ERROR_BYTES];
+    st->worker = clap_isolation_start(worker, path ? path : "", uri ? uri : "", detail);
+    if (!st->worker) {
+        set_err("isolated LV2 open: %s", detail);
+    } else {
+        uint32_t ids[ISOLATION_MAX_PARAMS];
+        struct isolation_status status;
+        int count = clap_isolation_open(st->worker, rate, (uint32_t)block, (uint32_t)channels,
+                                        timeout_ms, ids, &status, detail);
+        if (count < 0) {
+            isolation_graph_error(ERR, sizeof ERR, "LV2", "open", status, detail);
+            discard_graph_worker(st);
+        } else {
+            if (count > LV2_HOST_MAX_PARAMS) set_err("isolated LV2 open: too many control ports");
+            else if (read_graph_metadata(st, ids, count)) {
+                st->sample_rate = rate;
+                st->block = (long)block;
+                st->chan = (long)channels;
+                st->open = 1;
+                return link_instance(st);
+            }
+            close_rejected_graph_worker(st);
+        }
+    }
+    free(st);
+    return NAN;
+}
+#endif
 
 void lv2_host_close_instance(double handle) {
     state_t **link = &INSTANCES;
@@ -1450,6 +1646,12 @@ void lv2_host_close_instance(double handle) {
 static double lv2_set_param_ctx(state_t *st, double dep, double id, double value) {
     if (!st->open || !st->in_armed || !token_matches(st, dep, st->in_token) || !isfinite(value)) return NAN;
     if (!isfinite(id) || id < 0 || id >= st->n_ports || floor(id) != id || !st->is_ctrl_in[(long)id]) return NAN;
+#ifdef LV2_GRAPH_ISOLATION
+    if (st->worker && fabs(value) > FLT_MAX) {
+        set_err("isolated LV2 control value must fit in Float32");
+        return NAN;
+    }
+#endif
     long k = (long)id;
     st->pending[k] = value;
     st->queued[k] = 1;
