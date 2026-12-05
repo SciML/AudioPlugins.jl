@@ -23,13 +23,13 @@ Use `lv2_host_close_instance` to release the returned handle.
 
 Isolated handles support plugins with audio and control ports. Control inputs
 are the ports exposed by the worker's parameter table, up to 64.
-Requires the Linux platform and toolchain described by
+Requires x86_64 Linux with glibc and the toolchain described by
 [`IsolatedLv2Instance`](@ref). The worker uses [`lv2_lib_path`](@ref).
 The graph library uses the Lilv headers and runtime shipped in the JLL artifacts.
 Keep the returned files and the JLL artifacts available while the graph runs.
 """
 function build_lv2_graph_isolation!(directory::AbstractString)
-    _require_isolation_platform("LV2")
+    _require_graph_isolation_platform("LV2")
     worker = _isolation_jll_link(lv2_lib_path(), LV2Host_jll.LIBPATH[])
     library = Libdl.dlpath(liblilv)
     header_dir = joinpath(dirname(dirname(library)), "include", "lilv-0")

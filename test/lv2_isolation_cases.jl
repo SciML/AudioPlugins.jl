@@ -108,4 +108,8 @@ end
     end
 end
 
-include("lv2_graph_isolation_cases.jl")
+if Sys.ARCH === :x86_64
+    include("lv2_graph_isolation_cases.jl")
+else
+    @test_throws ArgumentError build_lv2_graph_isolation!(@__DIR__)
+end
