@@ -663,6 +663,47 @@ vst3_scan_isolated
 vst3_process!
 ```
 
+## Isolated VST3 in generated graphs
+
+[`build_vst3_graph_isolation!`](@ref) builds an offline VST3 host library and
+worker for x86_64 Linux. Supply the SDK include and static library paths
+using the same layout as [`vst3_test_bundle`](@ref). Graph compilation binds
+the existing named scalar-double `vst3_*_for` symbols to the returned
+library. At setup, the driver selects isolation by opening a handle with
+`vst3_host_open_isolated_instance`. The library also accepts ordinary
+handles from `vst3_host_open_instance`, including in the same graph.
+
+```julia
+using AudioPlugins
+
+const VST3_GRAPH = build_vst3_graph_isolation!("build", sdk_paths)
+const VST3_GRAPH_LIB = VST3_GRAPH.library
+
+open_effect(bundle, class_id) = ccall(
+    (:vst3_host_open_isolated_instance, VST3_GRAPH_LIB), Cdouble,
+    (Cstring, Cstring, Cstring, Cdouble, Cdouble, Cdouble, Cint),
+    VST3_GRAPH.worker, abspath(bundle), class_id, 48000, 512, 1, 2000,
+)
+```
+
+In the graph, chain `vst3_in_tone_for` or `vst3_in_copy_for`, optionally
+`vst3_expect_for` and `vst3_set_param_for`, then `vst3_process_for` and the
+token-based output readers. Use normalized control inputs and serialize
+driver and graph calls. The worker keeps plugin state between blocks and
+reports latency in samples. Resetting diagnostic counters preserves the
+worker's sample clock. Its deadline covers each command. A worker
+failure closes the handle's session, returns `NaN` from the failed scalar
+operation, and leaves a diagnostic in `vst3_host_last_error`. Release
+handles with `vst3_host_close_instance` and open a fresh handle to retry.
+
+C drivers can define `VST3_GRAPH_ISOLATION` before including
+`csrc/vst3_host.h`. Keep the library and worker together when moving a build.
+The package's ordinary Julia graph operators use the registered VST3 host.
+
+```@docs
+build_vst3_graph_isolation!
+```
+
 ## Several CLAP effects at once
 
 `ClapInstance` opens an independent effect. Pass it first to the CLAP readers,
