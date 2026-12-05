@@ -31,13 +31,11 @@ function build_lv2_graph_isolation!(directory::AbstractString)
     header_dir = joinpath(dirname(dirname(library)), "include", "lilv-0")
     vendor_dir = joinpath(dirname(LV2_SRC), "vendor")
     graph_search_path = Lilv_jll.LIBPATH[]
-    link_dirs = ["-L$path" for path in split(graph_search_path, ':'; keepempty = false)]
+    dependencies = map(Libdl.dlpath, ("libserd-0.so.0", "libsord-0.so.0", "libsratom-0.so.0", "libzix-0.so.0"))
     host_options = [
         "-DLV2_GRAPH_ISOLATION", "-I$vendor_dir", "-I$header_dir", library,
         # Lilv's RUNPATH covers its own artifact directory, so list its JLL libraries as direct dependencies.
-        "-Wl,--push-state,--no-as-needed", link_dirs...,
-        "-l:libserd-0.so.0", "-l:libsord-0.so.0", "-l:libsratom-0.so.0", "-l:libzix-0.so.0",
-        "-Wl,--pop-state",
+        "-Wl,--push-state,--no-as-needed", dependencies..., "-Wl,--pop-state",
         "-Xlinker", "-rpath-link", "-Xlinker", graph_search_path,
         "-Wl,--disable-new-dtags", "-Xlinker", "-rpath", "-Xlinker", graph_search_path, "-lm",
     ]
