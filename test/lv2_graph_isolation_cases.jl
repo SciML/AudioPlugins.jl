@@ -41,16 +41,7 @@ end
 
 @testset "Standalone LV2 graph" begin
     mktempdir() do directory
-        cc = AudioPlugins._c_compiler()
-        probe = joinpath(directory, "graph")
-        probe_source = joinpath(@__DIR__, "probe_lv2_graph_isolation.c")
-        fault_path = build_fault_bundle(directory)
-        path = lv2_default_path(lv2_test_bundle())
-        midi_path = lv2_default_path(lv2_midi_test_bundle(; force = true))
-        teardown = joinpath(directory, "atom-teardown")
-        run(`$cc -std=gnu11 -O2 -Wall -Wextra -Werror -o $probe $probe_source $GRAPH_LIBRARY -lm`)
-        command = addenv(`$probe $(GRAPH_BUILD.worker) $path $fault_path $midi_path $teardown`, "LD_LIBRARY_PATH" => nothing)
-        @test success(run(ignorestatus(command)))
+        test_standalone_lv2_graph(directory, GRAPH_LIBRARY, GRAPH_BUILD.worker)
     end
 end
 
