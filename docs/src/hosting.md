@@ -497,17 +497,27 @@ instance keeps the plugin state between blocks. Use the do-block form or call
 
 This offline Julia API supports Apple silicon and Intel macOS with Clang.
 On x86_64 and AArch64 Linux, it requires kernel 5.3 or newer, working pidfds,
-glibc 2.34 or newer, and GCC or Clang. It builds the shipped C worker and client
-once per Julia process on first use in an executable Scratch directory. The
-Julia caller and worker exchange audio through a shared mapping. Plugin stdout
-and stderr use the caller's standard streams.
+glibc 2.34 or newer, and GCC or Clang. On x86_64 Windows, it requires Windows 10
+or later and a C11 compiler with MinGW-w64 8 or newer headers. It builds the
+shipped C worker and client once per Julia process on first use in an executable
+Scratch directory. The Julia caller and worker exchange audio through a shared
+mapping. On macOS and Linux, plugin stdout and stderr use the caller's standard
+streams.
 
 Each command has its own deadline. A worker exit, timeout, or host failure
 is reported as an [`IsolatedClapError`](@ref) with the command and any
 observed exit status or signal. A failed processing session discards plugin
-state and in-flight output. Start a new instance to retry. Linux manages the
-direct worker through its pidfd. On macOS, a dedicated monitor owns and reaps
-the worker and reports its exit status over a private socket. The worker can
+state and in-flight output. Start a new instance to retry.
+
+On Linux, cleanup
+manages the direct worker through its pidfd. If signal delivery fails, the
+client releases the parent IPC, makes a nonblocking attempt to reap the
+child, and reports an IPC error. The Linux worker can still be alive after
+signal delivery fails. A separate reaper can make a worker's exit status
+unavailable or retire a fast-exiting worker during launch.
+
+On macOS, a dedicated monitor owns and reaps the worker and reports its exit
+status over a private socket. The worker can
 terminate itself when it loses contact with the monitor or caller. The macOS
 client waits up to one additional second for cleanup and reports monitor
 failures as IPC errors. It uses the monitor's audit token to terminate a
@@ -515,11 +525,11 @@ stalled monitor when the operating system grants access to the token. If
 the token is unavailable or signalling fails, the monitor can remain alive
 until it exits and the deferred reaper can collect it. If the reaper cannot
 start, the IPC error reports that failure and the monitor can remain unreaped
-until the Julia process exits. Cleanup assumes the kernel can terminate the
-direct worker. Leave child reaping to the isolation client. On Linux, failed
-termination can leave the worker alive. An external reaper can make its
-status unavailable or retire a fast-exiting worker during launch.
-Plugin-created processes have their own lifetimes.
+until the Julia process exits. On Linux and macOS, plugin-created processes
+have their own lifetimes. Leave child reaping to the isolation client.
+
+On Windows, the client monitors the worker's process handle. Closing the
+last handle to the job object terminates processes still assigned to the job.
 
 The worker runs with the caller's privileges and uses the same machine and
 filesystem. Isolation provides crash containment for offline CLAP on the
@@ -599,6 +609,8 @@ The worker supports audio and control-input parameters. Commands accept the
 same block and channel limits and use the same deadlines, platform requirements,
 and cleanup as [Isolated CLAP hosting](@ref). A worker exit or hang fails the
 operation with [`IsolatedLv2Error`](@ref). Open a fresh instance to retry.
+On Windows, the worker's `PATH` starts with the registered host library
+directories and includes the caller's `PATH`.
 
 ```@docs
 IsolatedLv2Instance
@@ -655,6 +667,8 @@ The worker supports audio and normalized writable parameters. It uses the
 same deadlines, platform requirements, and cleanup as
 [Isolated CLAP hosting](@ref). An exit or hang fails the operation with
 [`IsolatedVst3Error`](@ref). Open a fresh instance to retry.
+On Windows, the worker's `PATH` starts with the registered host library
+directories and includes the caller's `PATH`.
 
 ```@docs
 IsolatedVst3Instance

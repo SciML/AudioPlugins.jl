@@ -11,6 +11,7 @@ const _ISOLATION_ERROR_BYTES = 512
 struct _ClapIsolationBuild
     executable::String
     library::Ptr{Cvoid}
+    library_path::Union{Nothing, String}
 end
 
 const _ISOLATION_BUILD = Ref{Union{Nothing, _ClapIsolationBuild}}(nothing)
@@ -19,10 +20,12 @@ const _ISOLATION_BUILD_LOCK = ReentrantLock()
 _graph_isolation_supported() = Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu")
 
 _isolation_supported() =
-    Sys.ARCH in (:x86_64, :aarch64) && (Sys.isapple() || (Sys.islinux() && endswith(Sys.MACHINE, "-gnu")))
+    (Sys.iswindows() && Sys.ARCH === :x86_64) ||
+    (Sys.ARCH in (:x86_64, :aarch64) && (Sys.isapple() || (Sys.islinux() && endswith(Sys.MACHINE, "-gnu"))))
 
 function _require_isolation_platform(format = "CLAP")
-    _isolation_supported() || throw(ArgumentError("$format isolation requires x86_64 or AArch64 with macOS or glibc Linux"))
+    _isolation_supported() ||
+        throw(ArgumentError("$format isolation requires x86_64 or AArch64 macOS or glibc Linux, or x86_64 Windows"))
     return nothing
 end
 
@@ -36,21 +39,30 @@ function _isolation_build(cache, format, scratch, sources, options; library_path
         try
             source = dirname(CLAP_SRC)
             name = lowercase(format)
-            worker = joinpath(dir, "$name-isolation-worker")
+            suffix = Sys.iswindows() ? ".exe" : ""
+            worker = joinpath(dir, "$name-isolation-worker$suffix")
             client = joinpath(dir, "lib$(name)_isolation.$(Libdl.dlext)")
             arch = Sys.isapple() ? ["-arch", Sys.ARCH === :aarch64 ? "arm64" : "x86_64"] : String[]
             flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra", arch...]
-            shared = Sys.isapple() ? ["-dynamiclib", "-Wl,-undefined,error"] : ["-shared", "-Wl,-z,defs"]
             _run_build(
                 `$compiler $flags -o $worker $(joinpath(source, "$(name)_isolation_worker.c")) $sources $options`,
                 "$format isolation worker"
             )
+            dynamic = if Sys.iswindows()
+                ["-shared"]
+            elseif Sys.isapple()
+                ["-fPIC", "-fvisibility=hidden", "-dynamiclib", "-Wl,-undefined,error"]
+            else
+                ["-fPIC", "-fvisibility=hidden", "-shared", "-Wl,-z,defs"]
+            end
+            libraries = Sys.iswindows() ? ["-lole32"] : String[]
             _run_build(
-                `$compiler $flags -fPIC -fvisibility=hidden $shared -o $client $(joinpath(source, "clap_isolation_client.c"))`,
+                `$compiler $flags $dynamic -o $client $(joinpath(source, "clap_isolation_client.c")) $libraries`,
                 "$format isolation client"
             )
-            executable = library_path === nothing ? worker : _isolation_launcher(worker, library_path)
-            build = _ClapIsolationBuild(executable, Libdl.dlopen(client, Libdl.RTLD_NOW | Libdl.RTLD_LOCAL))
+            executable = !Sys.iswindows() && library_path !== nothing ? _isolation_launcher(worker, library_path) : worker
+            child_path = Sys.iswindows() ? library_path : nothing
+            build = _ClapIsolationBuild(executable, Libdl.dlopen(client, Libdl.RTLD_NOW | Libdl.RTLD_LOCAL), child_path)
             cache[] = build
             return build
         catch
@@ -73,8 +85,8 @@ function _isolation_launcher(worker, library_path)
 end
 
 function _isolation_jll_link(library, library_path)
-    search_path = dirname(library) * ":" * library_path
-    options = [library, "-Xlinker", "-rpath-link", "-Xlinker", search_path, "-lm"]
+    search_path = dirname(library) * (Sys.iswindows() ? ";" : ":") * library_path
+    options = Sys.iswindows() ? [library] : [library, "-Xlinker", "-rpath-link", "-Xlinker", search_path, "-lm"]
     return (; options, search_path)
 end
 
@@ -93,7 +105,7 @@ end
 
 _clap_isolation_build() = _isolation_build(
     _ISOLATION_BUILD, "CLAP", "clap_isolation", [CLAP_SRC],
-    Sys.isapple() ? ["-DCLAP_ISOLATED_WORKER"] : ["-DCLAP_ISOLATED_WORKER", "-ldl", "-lm"]
+    Sys.islinux() ? ["-DCLAP_ISOLATED_WORKER", "-ldl", "-lm"] : ["-DCLAP_ISOLATED_WORKER"]
 )
 
 """
@@ -107,7 +119,7 @@ or link a standalone C graph to it. Open an isolated handle with
 from this library. The `clap_*_for` operators and `clap_host_close_instance`
 use the returned handle.
 
-Requires x86_64 Linux and the Linux toolchain described by
+Requires x86_64 Linux with glibc and the toolchain described by
 [`IsolatedClapInstance`](@ref). Graph processing is offline and blocks
 until the worker's reply or deadline.
 """
@@ -187,8 +199,8 @@ end
 
 struct _ClapIsolationStatus
     outcome::Cint
-    exit_code::Cint
     signal::Cint
+    exit_code::Int64
 end
 
 struct _ClapIsolationUpdate
@@ -196,7 +208,7 @@ struct _ClapIsolationUpdate
     value::Cdouble
 end
 
-_isolation_result() = (Ref(_ClapIsolationStatus(3, -1, 0)), zeros(UInt8, _ISOLATION_ERROR_BYTES))
+_isolation_result() = (Ref(_ClapIsolationStatus(3, 0, -1)), zeros(UInt8, _ISOLATION_ERROR_BYTES))
 
 function _isolation_cstring(bytes)
     terminal = findfirst(iszero, bytes)
@@ -230,12 +242,17 @@ end
 
 function _start_isolation(build, bundle, id, error_type = IsolatedClapError)
     bytes = zeros(UInt8, _ISOLATION_ERROR_BYTES)
-    start = Libdl.dlsym(build.library, :clap_isolation_start)
-    native = ccall(
-        start, Ptr{Cvoid}, (Cstring, Cstring, Cstring, Ptr{UInt8}),
-        build.executable, bundle, id, bytes
-    )
-    _check_isolation_result(native == C_NULL ? -1 : 0, :start, _ClapIsolationStatus(3, -1, 0), bytes, error_type)
+    native = if build.library_path === nothing
+        start = Libdl.dlsym(build.library, :clap_isolation_start)
+        ccall(start, Ptr{Cvoid}, (Cstring, Cstring, Cstring, Ptr{UInt8}), build.executable, bundle, id, bytes)
+    else
+        start = Libdl.dlsym(build.library, :clap_isolation_start_with_library_path)
+        ccall(
+            start, Ptr{Cvoid}, (Cstring, Cstring, Cstring, Cstring, Ptr{UInt8}),
+            build.executable, bundle, id, build.library_path, bytes
+        )
+    end
+    _check_isolation_result(native == C_NULL ? -1 : 0, :start, _ClapIsolationStatus(3, 0, -1), bytes, error_type)
     return native
 end
 
@@ -353,12 +370,12 @@ deadline in seconds, rounded up to a millisecond. A worker exit, command
 timeout, or processing failure discards state and throws
 [`IsolatedClapError`](@ref). Open a new instance to retry.
 
-Supports Apple silicon and Intel macOS with Clang, and x86_64 and AArch64 Linux
-with kernel 5.3 or newer, pidfds, glibc 2.34 or newer, and GCC or Clang. The first
-opt-in call in each Julia process builds and loads the worker and client from
-the shipped sources in Scratch. Workers run with the caller's privileges.
-Timeout cleanup manages the direct worker and assumes the kernel can terminate
-it. Leave child reaping to the isolation client.
+Linux requires x86_64 or AArch64, glibc 2.34 or newer, kernel 5.3 or newer with
+pidfds, and a GCC- or Clang-compatible C11 compiler. macOS supports Apple silicon
+and Intel with Clang. Windows requires x86_64, Windows 10 or later, and a C11
+compiler with MinGW-w64 8 or newer headers. The first opt-in call builds and
+loads the shipped worker and client in Scratch. Workers run with the caller's
+privileges. Leave worker cleanup to the isolation client.
 """
 mutable struct IsolatedClapInstance <: _IsolatedInstance
     const build::_ClapIsolationBuild

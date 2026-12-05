@@ -103,7 +103,8 @@ _isolation_format(::IsolatedLv2Instance) = "LV2"
 
 function _isolation_lv2_path(path)
     entries = split(path, LV2_PATH_SEP)
-    relative(entry) = !isempty(entry) && !isabspath(entry) && !occursin(r"^(?:~(?:/|$)|\$[A-Z0-9_])", entry)
+    expansion = Sys.iswindows() ? r"^%[^%]+%" : r"^(?:~(?:/|$)|\$[A-Z0-9_])"
+    relative(entry) = !isempty(entry) && !isabspath(entry) && !occursin(expansion, entry)
     any(relative, entries) || return path
     directory = pwd()
     resolved = map(entries) do entry

@@ -1,12 +1,21 @@
 #ifndef CLAP_ISOLATION_H
 #define CLAP_ISOLATION_H
 
+#if defined(_WIN32) && !defined(_WIN32_WINNT)
+#define _WIN32_WINNT 0x0A00
+#endif
+
 #include "clap_host.h"
 
 #include <stdint.h>
+#ifdef _WIN32
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#else
 #include <sys/types.h>
 #ifdef __APPLE__
 #include <mach/message.h>
+#endif
 #endif
 
 #define CLAP_ISOLATION_MAX_DESCRIPTORS 4096
@@ -99,6 +108,14 @@ struct isolation_buffers {
 };
 
 struct worker {
+#ifdef _WIN32
+    HANDLE process;
+    HANDLE job;
+    HANDLE bootstrap_mapping;
+    HANDLE request_ready;
+    HANDLE result_ready;
+    struct isolation_windows_mapping *mapping;
+#else
     pid_t pid;
     int observer;
 #ifdef __APPLE__
@@ -108,6 +125,7 @@ struct worker {
     int (*signal_monitor)(audit_token_t *, int);
 #endif
     int control;
+#endif
     struct isolation_buffers *audio;
     uint32_t samples;
 };
@@ -117,12 +135,22 @@ enum outcome { REPLY, WORKER_EXIT, DEADLINE, IPC_ERROR, HOST_ERROR };
 struct result {
     enum outcome outcome;
     int64_t value;
+#ifdef _WIN32
+    int64_t exit_code;
+    int transport_error;
+    const char *transport_operation;
+#else
     int wait_status;
-    int cleanup_error;
     const char *failure_phase;
+#endif
+    int cleanup_error;
 };
 
+#ifdef _WIN32
+#define CLAP_ISOLATION_PRIVATE
+#else
 #define CLAP_ISOLATION_PRIVATE __attribute__((visibility("hidden")))
+#endif
 
 CLAP_ISOLATION_PRIVATE int start_worker(struct worker *worker, const char *executable, const char *bundle, const char *plugin_id);
 CLAP_ISOLATION_PRIVATE struct result exchange(struct worker *worker, struct request request, int timeout_ms);
@@ -130,8 +158,8 @@ CLAP_ISOLATION_PRIVATE int64_t monotonic_ms(void);
 
 struct isolation_status {
     int32_t outcome;
-    int32_t exit_code;
     int32_t signal;
+    int64_t exit_code;
 };
 
 CLAP_ISOLATION_PRIVATE int isolation_command(struct worker *worker, struct request request, int timeout_ms, int maximum,
@@ -140,7 +168,9 @@ CLAP_ISOLATION_PRIVATE void isolation_graph_error(char *buffer, size_t size, con
                            const char *operation, struct isolation_status status, const char *detail);
 CLAP_ISOLATION_PRIVATE double clap_host_process_graph_events(double token, const struct parameter_update *updates, uint32_t count);
 
-#if defined(CLAP_GRAPH_ISOLATION) || defined(LV2_GRAPH_ISOLATION) || defined(VST3_GRAPH_ISOLATION)
+#if defined(_WIN32)
+#define CLAP_ISOLATION_API __declspec(dllexport)
+#elif defined(CLAP_GRAPH_ISOLATION) || defined(LV2_GRAPH_ISOLATION) || defined(VST3_GRAPH_ISOLATION)
 #define CLAP_ISOLATION_API CLAP_ISOLATION_PRIVATE
 #else
 #define CLAP_ISOLATION_API __attribute__((visibility("default")))
@@ -148,6 +178,10 @@ CLAP_ISOLATION_PRIVATE double clap_host_process_graph_events(double token, const
 
 CLAP_ISOLATION_API struct worker *clap_isolation_start(const char *executable, const char *bundle, const char *plugin_id,
                                     char *error);
+#ifdef _WIN32
+CLAP_ISOLATION_API struct worker *clap_isolation_start_with_library_path(const char *executable, const char *bundle,
+                                    const char *plugin_id, const char *library_path, char *error);
+#endif
 CLAP_ISOLATION_API int clap_isolation_scan(struct worker *worker, int timeout_ms, struct descriptor *descriptors,
                         struct isolation_status *status, char *error);
 CLAP_ISOLATION_API int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t frames, uint32_t channels,
