@@ -7,6 +7,7 @@
 #include <sys/types.h>
 
 #define CLAP_ISOLATION_MAX_DESCRIPTORS 4096
+#define ISOLATION_MAX_PARAMS 256
 #define CLAP_ISOLATION_ERROR_BYTES 512
 #define CLAP_ISOLATION_CONTROL_FD 3
 #define CLAP_ISOLATION_MEMORY_FD 4
@@ -29,14 +30,15 @@ struct parameter_update {
 struct descriptor {
     char id[CLAP_HOST_DESC_STR];
     char name[CLAP_HOST_DESC_STR];
+    char category[CLAP_HOST_DESC_STR];
 };
 
 struct isolation_buffers {
     double input[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
     double output[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
     struct descriptor descriptors[CLAP_ISOLATION_MAX_DESCRIPTORS];
-    uint32_t parameter_ids[CLAP_HOST_MAX_PARAMS];
-    struct parameter_update updates[CLAP_HOST_MAX_PARAMS];
+    uint32_t parameter_ids[ISOLATION_MAX_PARAMS];
+    struct parameter_update updates[ISOLATION_MAX_PARAMS];
     char error[CLAP_ISOLATION_ERROR_BYTES];
 };
 

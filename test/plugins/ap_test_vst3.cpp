@@ -86,15 +86,28 @@ protected:
 };
 
 class ApGain : public ApEffect {
+#ifdef AP_TEST_VST3_ISOLATION
+    static constexpr ParamID EXTRA_PARAMETERS = 64;
+    static constexpr ParamID SPARSE_ID = 0xF0000080u;
+    static constexpr ParamID READONLY_ID = 0xF0000100u;
+#else
+    static constexpr ParamID EXTRA_PARAMETERS = 7;
+#endif
 public:
     static FUnknown *createInstance(void *) { return (IAudioProcessor *)new ApGain; }
     static const FUID cid;
 protected:
     void addParams() SMTG_OVERRIDE {
 #ifdef AP_TEST_EXTRA_PARAMS
-        for (ParamID i = 1; i < 8; i++)
+        for (ParamID i = 1; i <= EXTRA_PARAMETERS; i++)
             parameters.addParameter(new RangeParameter(STR16("Extra"), i, STR16(""), 0.0, 4.0, 0.0,
                                                        0, ParameterInfo::kCanAutomate));
+#endif
+#ifdef AP_TEST_VST3_ISOLATION
+        parameters.addParameter(new RangeParameter(STR16("Sparse"), SPARSE_ID, STR16(""), 0.0, 4.0, 0.0,
+                                                   0, ParameterInfo::kCanAutomate));
+        parameters.addParameter(new RangeParameter(STR16("Meter"), READONLY_ID, STR16(""), 0.0, 1.0, 0.0,
+                                                   0, ParameterInfo::kIsReadOnly));
 #endif
         parameters.addParameter(new RangeParameter(STR16("Gain"), 0, STR16(""), 0.0, 4.0, 1.0,
                                                    0, ParameterInfo::kCanAutomate));
@@ -102,20 +115,30 @@ protected:
     void onParam(ParamID id, ParamValue v) SMTG_OVERRIDE {
         if (id == 0) gain = (float)(4.0 * v);
 #ifdef AP_TEST_EXTRA_PARAMS
-        if (id > 0 && id < 8) extra[id - 1] = (float)(4.0 * v);
+        if (id > 0 && id <= EXTRA_PARAMETERS) extra[id - 1] = (float)(4.0 * v);
+#endif
+#ifdef AP_TEST_VST3_ISOLATION
+        if (id == SPARSE_ID) sparse_gain = (float)(4.0 * v);
 #endif
         setParamNormalized(id, v);
     }
-    void run(int32, const float *x, float *y, int32 n) SMTG_OVERRIDE {
+    void run([[maybe_unused]] int32 ch, const float *x, float *y, int32 n) SMTG_OVERRIDE {
         float g = gain;
 #ifdef AP_TEST_EXTRA_PARAMS
-        for (int i = 0; i < 7; i++) g += extra[i];
+        for (float value : extra) g += value;
+#endif
+#ifdef AP_TEST_VST3_ISOLATION
+        g += sparse_gain;
+        if (ch == 1) g *= 2.0f;
 #endif
         for (int32 i = 0; i < n; i++) y[i] = x[i] * g;
     }
     float gain = 1.0f;
 #ifdef AP_TEST_EXTRA_PARAMS
-    float extra[7] = {};
+    float extra[EXTRA_PARAMETERS] = {};
+#endif
+#ifdef AP_TEST_VST3_ISOLATION
+    float sparse_gain = 0.0f;
 #endif
 };
 

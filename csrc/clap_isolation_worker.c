@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+_Static_assert(CLAP_HOST_MAX_PARAMS <= ISOLATION_MAX_PARAMS, "CLAP parameters exceed isolation IPC capacity");
+
 static long scan(struct isolation_buffers *audio, const char *path) {
     long count = clap_host_scan(path);
     for (long i = 0; i < count; i++) {
