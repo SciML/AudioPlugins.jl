@@ -16,11 +16,14 @@
 #define CLAP_ISOLATION_MEMORY_FD 4
 #define CLAP_ISOLATION_MAX_EVENTS (CLAP_HOST_MAX_PARAMS + CLAP_HOST_PARAM_SLOTS)
 
-enum operation { SCAN, OPEN, PROCESS, CLOSE, GRAPH_PROCESS, GRAPH_PARAM, GRAPH_LATENCY, GRAPH_PORT };
+enum operation { SCAN, OPEN, PROCESS, CLOSE, GRAPH_PROCESS, GRAPH_PARAM, GRAPH_LATENCY, GRAPH_PORT, VST3_GRAPH_QUERY };
 
 struct request {
     uint32_t operation;
-    uint32_t frames;
+    union {
+        uint32_t frames;
+        uint32_t vst3_query;
+    };
     uint32_t channels;
     uint32_t n_updates;
     union {
@@ -59,6 +62,27 @@ struct lv2_graph_metadata {
     char symbols[CLAP_HOST_MAX_PARAMS][128];
 };
 
+#define VST3_GRAPH_TEXT_BYTES 512
+
+struct vst3_graph_parameter {
+    double min, max, initial, initial_normalized, steps;
+    uint32_t readonly, bypass;
+    char name[VST3_GRAPH_TEXT_BYTES], units[VST3_GRAPH_TEXT_BYTES];
+};
+
+enum vst3_graph_query {
+    VST3_GRAPH_VALUE, VST3_GRAPH_PLAIN, VST3_GRAPH_NORMALIZED,
+    VST3_GRAPH_LATENCY, VST3_GRAPH_RESTARTS, VST3_GRAPH_EDITS, VST3_GRAPH_RESET_COUNTERS
+};
+
+struct vst3_graph_data {
+    struct descriptor descriptor;
+    int64_t index;
+    uint32_t audio_inputs, audio_outputs;
+    struct vst3_graph_parameter parameters[ISOLATION_MAX_PARAMS];
+    double id, value, result;
+};
+
 struct isolation_buffers {
     double input[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
     double output[CLAP_HOST_MAX_BLOCK * CLAP_HOST_MAX_CHAN];
@@ -69,6 +93,7 @@ struct isolation_buffers {
     union {
         struct graph_metadata graph;
         struct lv2_graph_metadata lv2_graph;
+        struct vst3_graph_data vst3;
     };
     double query_value;
 };
@@ -115,7 +140,7 @@ CLAP_ISOLATION_PRIVATE void isolation_graph_error(char *buffer, size_t size, con
                            const char *operation, struct isolation_status status, const char *detail);
 CLAP_ISOLATION_PRIVATE double clap_host_process_graph_events(double token, const struct parameter_update *updates, uint32_t count);
 
-#if defined(CLAP_GRAPH_ISOLATION) || defined(LV2_GRAPH_ISOLATION)
+#if defined(CLAP_GRAPH_ISOLATION) || defined(LV2_GRAPH_ISOLATION) || defined(VST3_GRAPH_ISOLATION)
 #define CLAP_ISOLATION_API CLAP_ISOLATION_PRIVATE
 #else
 #define CLAP_ISOLATION_API __attribute__((visibility("default")))

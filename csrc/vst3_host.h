@@ -204,6 +204,12 @@ VST3_HOST_API double vst3_host_n_audio_in_for(double handle);
 VST3_HOST_API double vst3_host_n_audio_out_for(double handle);
 VST3_HOST_API long vst3_host_open_index_for(double handle);
 VST3_HOST_API double vst3_host_open_instance(const char *path, const char *id, double rate, double block, double channels);
+#ifdef VST3_GRAPH_ISOLATION
+/* The source-built graph host uses absolute paths and a per-command deadline
+ * in milliseconds. Returns a regular instance handle or NaN on failure. */
+VST3_HOST_API double vst3_host_open_isolated_instance(const char *worker, const char *path, const char *id,
+                                                     double rate, double block, double channels, int timeout_ms);
+#endif
 VST3_HOST_API void vst3_host_close_instance(double handle);
 VST3_HOST_API double vst3_set_param(double dep, double id, double value);
 VST3_HOST_API double vst3_set_param_for(double handle, double dep, double id, double value);
