@@ -123,3 +123,5 @@ end
         end
     end
 end
+
+include("lv2_graph_isolation_cases.jl")

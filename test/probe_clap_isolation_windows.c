@@ -61,7 +61,7 @@ static struct worker *open_gain(const char *executable, const char *path) {
 
 int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && wcscmp(argv[0], L"worker") == 0) {
-        const struct isolation_host host = { NULL, open_idle, process_idle, close_idle, last_error_idle };
+        const struct isolation_host host = { NULL, open_idle, process_idle, close_idle, last_error_idle, NULL };
         char *mapping = utf8(argv[1]);
         char *arguments[] = { "worker", mapping, NULL };
         assert(atexit(stall_exit) == 0);

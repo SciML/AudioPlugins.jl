@@ -46,10 +46,16 @@ clap_last_error
 [`clap_scan_isolated`](@ref), and [`clap_process!`](@ref) are documented
 in [Isolated CLAP hosting](@ref).
 
+[`build_clap_graph_isolation!`](@ref) is documented in
+[Isolated CLAP in generated graphs](@ref).
+
 ## Offline LV2 isolation
 
 [`IsolatedLv2Instance`](@ref), [`IsolatedLv2Error`](@ref), and
 [`lv2_process!`](@ref) are documented in [Isolated LV2 hosting](@ref).
+
+[`build_lv2_graph_isolation!`](@ref) is documented in
+[Isolated LV2 in generated graphs](@ref).
 
 ## Offline VST3 isolation
 

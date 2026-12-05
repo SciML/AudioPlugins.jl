@@ -12,6 +12,7 @@ struct isolation_host {
     int (*process)(struct isolation_buffers *, const struct request *);
     void (*close)(void);
     const char *(*last_error)(void);
+    int (*graph_command)(struct isolation_buffers *, const struct request *);
 };
 
 static int isolation_dispatch(struct isolation_buffers *audio, const struct isolation_host *host,
@@ -33,7 +34,9 @@ static int isolation_dispatch(struct isolation_buffers *audio, const struct isol
         *value = 0;
         break;
     default:
-        return -1;
+        if (!host->graph_command) return -1;
+        *value = host->graph_command(audio, request);
+        break;
     }
     if (*value < 0) snprintf(audio->error, sizeof audio->error, "%s", host->last_error());
     return 0;

@@ -2,6 +2,7 @@
 #include "clap_isolation.h"
 
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -187,8 +188,29 @@ static void describe_error(char *message, const char *operation, int code) {
 #endif
 }
 
-static int command(struct worker *worker, struct request request, int timeout_ms, int maximum,
-                   struct isolation_status *status, char *error) {
+void isolation_graph_error(char *buffer, size_t size, const char *format,
+                           const char *operation, struct isolation_status status, const char *detail) {
+    char reason[80];
+    switch (status.outcome) {
+    case WORKER_EXIT:
+        if (status.signal) snprintf(reason, sizeof reason, "worker signal %d", status.signal);
+        else if (status.exit_code >= 0) snprintf(reason, sizeof reason, "worker exit %" PRId64, status.exit_code);
+        else snprintf(reason, sizeof reason, "worker exited");
+        break;
+    case DEADLINE:
+        snprintf(reason, sizeof reason, "timed out");
+        break;
+    case HOST_ERROR:
+        snprintf(reason, sizeof reason, "host error");
+        break;
+    default:
+        snprintf(reason, sizeof reason, "IPC error");
+    }
+    snprintf(buffer, size, "isolated %s %s: %s%s%s", format, operation, reason, *detail ? ": " : "", detail);
+}
+
+int isolation_command(struct worker *worker, struct request request, int timeout_ms, int maximum,
+                      struct isolation_status *status, char *error) {
     struct result result = exchange(worker, request, timeout_ms);
     *status = (struct isolation_status){ .outcome = result.outcome, .exit_code = -1 };
     error[0] = '\0';
@@ -264,8 +286,8 @@ struct worker *clap_isolation_start_with_library_path(const char *executable, co
 
 int clap_isolation_scan(struct worker *worker, int timeout_ms, struct descriptor *descriptors,
                         struct isolation_status *status, char *error) {
-    int count = command(worker, (struct request){ .operation = SCAN }, timeout_ms,
-                        CLAP_ISOLATION_MAX_DESCRIPTORS, status, error);
+    int count = isolation_command(worker, (struct request){ .operation = SCAN }, timeout_ms,
+                                  CLAP_ISOLATION_MAX_DESCRIPTORS, status, error);
     if (count > 0) memcpy(descriptors, worker->audio->descriptors, (size_t)count * sizeof *descriptors);
     return count;
 }
@@ -274,7 +296,7 @@ int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t fram
                         int timeout_ms, uint32_t *ids, struct isolation_status *status, char *error) {
     struct request request = { .operation = OPEN, .frames = frames, .channels = channels,
                                .sample_rate = sample_rate };
-    int count = command(worker, request, timeout_ms, ISOLATION_MAX_PARAMS, status, error);
+    int count = isolation_command(worker, request, timeout_ms, ISOLATION_MAX_PARAMS, status, error);
     if (count >= 0) {
         worker->samples = frames * channels;
         memcpy(ids, worker->audio->parameter_ids, (size_t)count * sizeof *ids);
@@ -294,13 +316,13 @@ int clap_isolation_process(struct worker *worker, const double *input, double *o
     memcpy(worker->audio->input, input, samples * sizeof *input);
     if (n_updates) memcpy(worker->audio->updates, updates, n_updates * sizeof *updates);
     struct request request = { .operation = PROCESS, .n_updates = n_updates };
-    int result = command(worker, request, timeout_ms, 0, status, error);
+    int result = isolation_command(worker, request, timeout_ms, 0, status, error);
     if (result == 0) memcpy(output, worker->audio->output, samples * sizeof *output);
     return result;
 }
 
 int clap_isolation_close(struct worker *worker, int timeout_ms, struct isolation_status *status, char *error) {
-    return command(worker, (struct request){ .operation = CLOSE }, timeout_ms, 0, status, error);
+    return isolation_command(worker, (struct request){ .operation = CLOSE }, timeout_ms, 0, status, error);
 }
 
 int clap_isolation_dispose(struct worker *worker) {

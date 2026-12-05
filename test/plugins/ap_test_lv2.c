@@ -83,11 +83,12 @@ static void deactivate(LV2_Handle h) {
 }
 
 static void run_gain(LV2_Handle h, uint32_t n) {
+    inst_t *s = (inst_t *)h;
 #ifdef AP_TEST_LV2_ISOLATION
     if (isolation_fault("process")) raise(SIGABRT);
+    if (isolation_fault("process-second") && s->pos++ > 0) raise(SIGTERM);
     if (isolation_fault("timeout")) nanosleep(&(const struct timespec){ .tv_sec = 30 }, NULL);
 #endif
-    inst_t *s = (inst_t *)h;
     if (!s->in || !s->out) return;
     float g = s->ctrl ? *s->ctrl : 1.0f;
 #ifdef AP_TEST_EXTRA_PARAMS

@@ -1,6 +1,6 @@
 #include "../../csrc/clap_isolation.h"
+#include "resources.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -19,28 +19,6 @@ static int failures;
 static void check(int ok, const char *description) {
     printf("  %s: %s\n", description, ok ? "ok" : "FAIL");
     if (!ok) failures++;
-}
-
-static int descriptor_count(void) {
-    DIR *directory = opendir("/proc/self/fd");
-    if (!directory) return -1;
-    int count = 0;
-    while (readdir(directory)) count++;
-    closedir(directory);
-    return count;
-}
-
-static int mapping_count(void) {
-    FILE *maps = fopen("/proc/self/maps", "r");
-    if (!maps) return -1;
-    char line[512];
-    int count = 0;
-    while (fgets(line, sizeof line, maps)) {
-        if (strstr(line, "/memfd:clap-isolation")) count++;
-    }
-    int error = ferror(maps);
-    fclose(maps);
-    return error ? -1 : count;
 }
 
 static double sample(int i) { return (i - 7) / 8.0; }

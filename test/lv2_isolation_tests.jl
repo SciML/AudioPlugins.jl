@@ -7,6 +7,7 @@ using AudioPlugins, Test
         command = `bash -c 'ulimit -c 0 && exec "$@"' _ timeout --verbose --signal=KILL 90s $(Base.julia_cmd()) --project=$project --threads=2 $cases`
         @test success(run(ignorestatus(command)))
     elseif Sys.iswindows() && Sys.ARCH === :x86_64
+        @test_throws ArgumentError build_lv2_graph_isolation!(@__DIR__)
         bundle = lv2_test_bundle()
         input = [0.5, -0.25, 0.75, -1.0]
         uri = "urn:audioplugins:test:gain"
@@ -26,5 +27,6 @@ using AudioPlugins, Test
         end
     else
         @test_throws ArgumentError IsolatedLv2Instance("")
+        @test_throws ArgumentError build_lv2_graph_isolation!(@__DIR__)
     end
 end

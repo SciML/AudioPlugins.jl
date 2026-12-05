@@ -527,6 +527,53 @@ clap_scan_isolated
 clap_process!
 ```
 
+## Isolated CLAP in generated graphs
+
+[`build_clap_graph_isolation!`](@ref) builds a host library and a companion
+worker for offline generated graphs on x86_64 Linux. The graph binds
+the same named scalar-double `clap_*_for` symbols to the returned library.
+At setup, the driver selects isolation by opening the handle with
+`clap_host_open_isolated_instance`. The library also accepts ordinary
+handles from `clap_host_open_instance`, including in the same graph.
+
+```julia
+using AudioPlugins
+
+const GRAPH_HOST = build_clap_graph_isolation!("build")
+const GRAPH_LIBRARY = GRAPH_HOST.library
+
+open_effect(bundle) = ccall(
+    (:clap_host_open_isolated_instance, GRAPH_LIBRARY), Cdouble,
+    (Cstring, Cstring, Cstring, Cdouble, Cdouble, Cdouble, Cint),
+    GRAPH_HOST.worker, abspath(bundle), "ap.gain", 48000, 512, 1, 2000,
+)
+
+process_effect(handle, token, gain) = ccall(
+    (:clap_process_for, GRAPH_LIBRARY), Cdouble,
+    (Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble, Cdouble),
+    handle, token, 0, gain, -1, 0, -1, 0, -1, 0,
+)
+```
+
+Bind input, parameter, output and close calls to the same `GRAPH_LIBRARY`.
+Drivers pass absolute worker and bundle paths at open. Open or process
+failure returns `NaN`. Read `clap_host_last_error()` from the graph library
+immediately for the diagnostic. A failed worker invalidates its output
+tokens. Call `clap_host_close_instance` to release the handle and open a
+new handle to retry. An in-process effect discards its output after a failed
+block and can process again. Serialize calls across handles.
+
+Each block has room for 64 chained parameter events and four inline events.
+Resetting diagnostic counters leaves the plugin's sample clock intact.
+
+Standalone C graphs can include `csrc/clap_host.h` and link against the
+returned library path. The default Julia `clp_*` wrappers use the package's
+in-process JLL. A generated graph chooses its host library at compile time.
+
+```@docs
+build_clap_graph_isolation!
+```
+
 ## Isolated LV2 hosting
 
 Use [`IsolatedLv2Instance`](@ref) to initialize and process one offline LV2
@@ -554,6 +601,34 @@ directories and includes the caller's `PATH`.
 IsolatedLv2Instance
 IsolatedLv2Error
 lv2_process!
+```
+
+## Isolated LV2 in generated graphs
+
+[`build_lv2_graph_isolation!`](@ref) builds the host library and a companion
+worker for offline audio and control processing. Bind the graph's named
+`lv2_*_for` symbols to the returned library. At setup, call
+`lv2_host_open_isolated_instance(worker, search_path, uri, rate, frames, channels, timeout_ms)`
+from the library and pass the returned handle to the scalar operators. The
+same library also accepts ordinary handles from `lv2_host_open_instance`.
+
+Chained controls and inline slots use LV2 port indices. Inline values take
+precedence for the same port. Isolated controls use the worker's parameter
+table and require finite values in the Float32 range. Plugins with connected
+Atom ports require an in-process LV2 handle.
+
+Open or process failure returns `NaN`. Read `lv2_host_last_error()` from
+the graph library for the diagnostic. A failed worker invalidates its tokens.
+Use `lv2_host_close_instance` to release the handle and open a fresh handle
+to retry. Serialize calls across handles.
+
+Standalone C graphs can include `csrc/lv2_host.h` and link to the returned
+library. Keep the companion worker and the registered LV2/lilv artifacts
+available while the graph runs. The package's ordinary Julia operators use
+the registered in-process host.
+
+```@docs
+build_lv2_graph_isolation!
 ```
 
 ## Isolated VST3 hosting
