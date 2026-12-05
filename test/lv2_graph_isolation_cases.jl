@@ -1,4 +1,4 @@
-using Libdl
+using Libdl, TOML
 
 const GRAPH_BUILD = build_lv2_graph_isolation!(mktempdir())
 const GRAPH_LIBRARY = GRAPH_BUILD.library
@@ -52,6 +52,37 @@ end
         run(addenv(link, "LD_LIBRARY_PATH" => nothing))
         command = addenv(`$probe $(GRAPH_BUILD.worker) $path $fault_path $midi_path $teardown`, "LD_LIBRARY_PATH" => nothing)
         @test success(run(ignorestatus(command)))
+    end
+end
+
+@testset "Standalone LV2 graph with a host override" begin
+    mktempdir() do directory
+        cc = AudioPlugins._c_compiler()
+        override = cp(lv2_lib_path(), joinpath(directory, "liblv2_host.so"); follow_symlinks = true)
+        shadow = joinpath(directory, "libserd-0.so")
+        run(pipeline(IOBuffer("void shadow_serd(void) {}"), `$cc -shared -fPIC -Wl,-soname,libshadow-serd.so -o $shadow -x c -`))
+        uuid = string(Base.PkgId(AudioPlugins.LV2Host_jll).uuid)
+        open(joinpath(directory, "Project.toml"), "w") do io
+            TOML.print(
+                io, Dict(
+                    "extras" => Dict("LV2Host_jll" => uuid),
+                    "preferences" => Dict("LV2Host_jll" => Dict("liblv2_host_path" => override)),
+                )
+            )
+        end
+        build = """
+        using AudioPlugins
+        @assert lv2_lib_path() == ARGS[1]
+        println(build_lv2_graph_isolation!(ARGS[2]).library)
+        """
+        project = dirname(Base.active_project())
+        command = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $build $override $directory`
+        load_path = join((directory, "@", "@stdlib"), ':')
+        graph = chomp(read(addenv(command, "JULIA_LOAD_PATH" => load_path), String))
+        source = joinpath(@__DIR__, "probe_lv2_graph_isolation.c")
+        probe = joinpath(directory, "graph")
+        link = `$cc -std=gnu11 -O2 -Wall -Wextra -Werror -o $probe $source $graph -lm`
+        @test success(run(ignorestatus(addenv(link, "LD_LIBRARY_PATH" => nothing))))
     end
 end
 

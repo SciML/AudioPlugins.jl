@@ -1,4 +1,4 @@
-using Lilv_jll: liblilv
+using Lilv_jll: Lilv_jll, liblilv
 
 export IsolatedLv2Instance, IsolatedLv2Error, lv2_process!
 export build_lv2_graph_isolation!
@@ -20,8 +20,8 @@ Use `lv2_host_close_instance` to release the returned handle.
 Isolated handles support plugins with audio and control ports. Control inputs
 are the ports exposed by the worker's parameter table, up to 64.
 Requires the Linux platform and toolchain described by
-[`IsolatedLv2Instance`](@ref). The worker uses the registered LV2 host and the
-graph library uses the lilv headers and runtime shipped in its JLL dependencies.
+[`IsolatedLv2Instance`](@ref). The worker uses [`lv2_lib_path`](@ref).
+The graph library uses the Lilv headers and runtime shipped in the JLL artifacts.
 Keep the returned files and the JLL artifacts available while the graph runs.
 """
 function build_lv2_graph_isolation!(directory::AbstractString)
@@ -30,14 +30,15 @@ function build_lv2_graph_isolation!(directory::AbstractString)
     library = Libdl.dlpath(liblilv)
     header_dir = joinpath(dirname(dirname(library)), "include", "lilv-0")
     vendor_dir = joinpath(dirname(LV2_SRC), "vendor")
-    link_dirs = ["-L$path" for path in split(worker.search_path, ':'; keepempty = false)]
+    graph_search_path = Lilv_jll.LIBPATH[]
+    link_dirs = ["-L$path" for path in split(graph_search_path, ':'; keepempty = false)]
     host_options = [
         "-DLV2_GRAPH_ISOLATION", "-I$vendor_dir", "-I$header_dir", library,
         # Lilv's RUNPATH covers its own artifact directory, so list its JLL libraries as direct dependencies.
         "-Wl,--push-state,--no-as-needed", link_dirs...,
         "-lserd-0", "-lsord-0", "-lsratom-0", "-lzix-0", "-Wl,--pop-state",
-        "-Xlinker", "-rpath-link", "-Xlinker", worker.search_path,
-        "-Wl,--disable-new-dtags", "-Xlinker", "-rpath", "-Xlinker", worker.search_path, "-lm",
+        "-Xlinker", "-rpath-link", "-Xlinker", graph_search_path,
+        "-Wl,--disable-new-dtags", "-Xlinker", "-rpath", "-Xlinker", graph_search_path, "-lm",
     ]
     return _build_graph_isolation!(
         directory, "LV2", LV2_SRC, ["-DLV2_GRAPH_WORKER"; worker.options], host_options;
