@@ -86,8 +86,8 @@ deadline in seconds. A worker or host failure discards state and throws
 closes the instance on return or exception. Otherwise call [`lv2_close!`](@ref)
 from a `finally` block.
 
-Uses the registered LV2 host library and the same Linux and Windows
-requirements as [`IsolatedClapInstance`](@ref).
+Uses the registered LV2 host library and the same platform, compiler, and
+direct-worker cleanup requirements as [`IsolatedClapInstance`](@ref).
 """
 mutable struct IsolatedLv2Instance <: _IsolatedInstance
     const build::_ClapIsolationBuild

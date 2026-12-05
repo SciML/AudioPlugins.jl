@@ -10,17 +10,19 @@
 #ifdef _WIN32
 #include "isolation_windows_client.h"
 #else
+#include "isolation_socket.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#ifndef __APPLE__
+#include <sys/syscall.h>
 #if !defined(__GLIBC__)
 #  error CLAP isolation requires glibc 2.34 or newer
 #elif !__GLIBC_PREREQ(2, 34)
@@ -28,6 +30,7 @@
 #endif
 
 extern char **environ;
+#endif
 
 int64_t monotonic_ms(void) {
     struct timespec now;
@@ -45,9 +48,12 @@ static int wait_until(struct pollfd *fds, nfds_t count, int64_t deadline) {
     }
 }
 
-static int retire_worker(struct worker *worker, int terminate, int *wait_status) {
+#ifdef __APPLE__
+#include "isolation_client_macos.h"
+#else
+static int retire_worker(struct worker *worker, int terminate, struct result *result) {
     int error = 0;
-    if (terminate && syscall(SYS_pidfd_send_signal, worker->pidfd, SIGKILL, NULL, 0) < 0 && errno != ESRCH)
+    if (terminate && syscall(SYS_pidfd_send_signal, worker->observer, SIGKILL, NULL, 0) < 0 && errno != ESRCH)
         error = errno;
 
     close(worker->control);
@@ -56,10 +62,10 @@ static int retire_worker(struct worker *worker, int terminate, int *wait_status)
     do {
         reaped = waitpid(worker->pid, &status, error ? WNOHANG : 0);
     } while (reaped < 0 && errno == EINTR);
-    *wait_status = reaped > 0 ? status : -1;
+    result->wait_status = reaped > 0 ? status : -1;
     if (!error && reaped < 0 && errno != ECHILD) error = errno;
 
-    if (worker->pidfd >= 0) close(worker->pidfd);
+    if (worker->observer >= 0) close(worker->observer);
     munmap(worker->audio, sizeof *worker->audio);
     *worker = (struct worker){0};
     return error;
@@ -126,50 +132,50 @@ int start_worker(struct worker *worker, const char *executable, const char *bund
     }
 
     int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
-    *worker = (struct worker){ .pid = pid, .pidfd = pidfd, .control = sockets[0], .audio = audio };
+    *worker = (struct worker){ .pid = pid, .observer = pidfd, .control = sockets[0], .audio = audio };
     if (pidfd < 0) {
         error = errno;
-        int wait_status;
-        retire_worker(worker, 0, &wait_status);
+        struct result result;
+        retire_worker(worker, 0, &result);
         errno = error;
         return -1;
     }
     return 0;
 }
+#endif
 
 struct result exchange(struct worker *worker, struct request request, int timeout_ms) {
     struct result result = { .outcome = IPC_ERROR, .wait_status = -1 };
     if (!worker->pid) return result;
     int64_t deadline = monotonic_ms() + timeout_ms;
-    struct pollfd child = { .fd = worker->pidfd, .events = POLLIN };
-    ssize_t sent = send(worker->control, &request, sizeof request, MSG_DONTWAIT | MSG_NOSIGNAL);
+    struct pollfd child = { .fd = worker->observer, .events = POLLIN };
+    ssize_t sent = send(worker->control, &request, sizeof request, MSG_DONTWAIT | ISOLATION_NO_SIGNAL);
     if (sent == sizeof request) {
         struct pollfd fds[] = { { .fd = worker->control, .events = POLLIN }, child };
         int ready = wait_until(fds, 2, deadline);
         if (ready == 0) {
             result.outcome = DEADLINE;
         } else if (ready > 0) {
-            ssize_t received = recv(worker->control, &result.value, sizeof result.value,
-                                    MSG_DONTWAIT | MSG_TRUNC);
+            child.revents = fds[1].revents;
+            ssize_t received = isolation_receive(worker->control, &result.value, sizeof result.value, MSG_DONTWAIT);
             if (received == sizeof result.value) {
                 result.outcome = REPLY;
-            } else if ((fds[1].revents & (POLLIN | POLLHUP)) || received == 0 ||
-                       (received < 0 && errno == ECONNRESET)) {
+            } else if ((child.revents & (POLLIN | POLLHUP)) || received == 0 ||
+                       (received < 0 && isolation_peer_closed(errno))) {
                 result.outcome = WORKER_EXIT;
             }
         }
-    } else if (sent < 0 && (errno == EPIPE || errno == ECONNRESET)) {
+    } else if (sent < 0 && isolation_peer_closed(errno)) {
         result.outcome = WORKER_EXIT;
     }
 
     if (result.outcome == REPLY && request.operation != CLOSE) return result;
     if (result.outcome == REPLY || result.outcome == WORKER_EXIT) {
-        int ready = wait_until(&child, 1, deadline);
+        int ready = child.revents ? 1 : wait_until(&child, 1, deadline);
         if (ready == 0) result.outcome = DEADLINE;
         if (ready < 0 || (ready > 0 && !(child.revents & (POLLIN | POLLHUP)))) result.outcome = IPC_ERROR;
     }
-    result.cleanup_error = retire_worker(worker, result.outcome == DEADLINE || result.outcome == IPC_ERROR,
-                                         &result.wait_status);
+    result.cleanup_error = retire_worker(worker, result.outcome == DEADLINE || result.outcome == IPC_ERROR, &result);
     if (result.cleanup_error) result.outcome = IPC_ERROR;
     if (result.outcome == REPLY && result.wait_status > 0) result.outcome = WORKER_EXIT;
     return result;
@@ -223,8 +229,8 @@ int isolation_command(struct worker *worker, struct request request, int timeout
     }
 #endif
     if (result.cleanup_error) {
-        describe_error(error, "worker cleanup failed", result.cleanup_error);
 #ifdef _WIN32
+        describe_error(error, "worker cleanup failed", result.cleanup_error);
         if (result.transport_operation) {
             snprintf(error, CLAP_ISOLATION_ERROR_BYTES, "%s (Windows error %u), cleanup (Windows error %u)",
                      result.transport_operation, (unsigned int)result.transport_error,
@@ -232,6 +238,9 @@ int isolation_command(struct worker *worker, struct request request, int timeout
         }
     } else if (result.transport_operation) {
         describe_error(error, result.transport_operation, result.transport_error);
+#else
+        const char *phase = result.failure_phase ? result.failure_phase : "worker cleanup failed";
+        describe_error(error, phase, result.cleanup_error);
 #endif
     } else if (result.outcome == REPLY) {
         if (result.value >= 0 && result.value <= maximum) return (int)result.value;
@@ -263,6 +272,8 @@ static struct worker *create_isolation(const char *executable, const char *bundl
     if (result != 0) {
 #ifdef _WIN32
         describe_error(error, "launch worker (process, shared IPC, job)", (int)GetLastError());
+#elif defined(__APPLE__)
+        describe_error(error, "launch worker (exec, shared IPC, supervision)", errno);
 #else
         describe_error(error, "launch worker (exec, shared IPC, pidfd)", errno);
 #endif
@@ -329,7 +340,7 @@ int clap_isolation_dispose(struct worker *worker) {
 #ifdef _WIN32
     int64_t status;
 #else
-    int32_t status;
+    struct result status;
 #endif
     int error = worker_active(worker) ? retire_worker(worker, 1, &status) : 0;
     free(worker);

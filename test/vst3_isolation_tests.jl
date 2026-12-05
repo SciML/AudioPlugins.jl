@@ -1,13 +1,10 @@
 using AudioPlugins, Test
 using vst3sdk_jll: vst3sdk_jll
+include("isolation_test_utils.jl")
 
 @testset "Offline VST3 isolation" begin
-    if Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu")
-        project = dirname(Base.active_project())
-        cases = joinpath(@__DIR__, "vst3_isolation_cases.jl")
-        command = `timeout --verbose --signal=KILL 120s $(Base.julia_cmd()) --project=$project --threads=2 $cases`
-        @test success(run(ignorestatus(command)))
-    elseif Sys.iswindows() && Sys.ARCH === :x86_64
+    @test AudioPlugins._isolation_supported() == expected_worker_isolation()
+    if Sys.iswindows() && expected_worker_isolation()
         sdk = joinpath(vst3sdk_jll.artifact_dir, "include", "vst3sdk")
         sdk_lib = joinpath(vst3sdk_jll.artifact_dir, "lib", "vst3sdk")
         bundle = vst3_test_bundle((sdk, sdk_lib))
@@ -24,8 +21,19 @@ using vst3sdk_jll: vst3sdk_jll
         end
         @test !vst3_is_open(worker)
         @test get(ENV, "PATH", nothing) == parent_path
+    elseif expected_worker_isolation()
+        @test run_isolation_case("vst3_isolation_cases.jl"; timeout = 120)
     else
         @test_throws ArgumentError IsolatedVst3Instance("")
         @test_throws ArgumentError vst3_scan_isolated("")
+    end
+end
+
+@testset "VST3 graph isolation" begin
+    @test AudioPlugins._graph_isolation_supported() == expected_graph_isolation()
+    if expected_graph_isolation()
+        @test run_isolation_case("vst3_graph_isolation_cases.jl"; timeout = 180)
+    else
+        @test_throws ArgumentError build_vst3_graph_isolation!("", "")
     end
 end

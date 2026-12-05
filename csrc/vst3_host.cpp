@@ -16,6 +16,11 @@
 
 #define VST3_HOST_BUILDING 1
 #include "vst3_host.h"
+#ifdef VST3_GRAPH_ISOLATION
+extern "C" {
+#include "clap_isolation.h"
+}
+#endif
 
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/base/ipluginbase.h"
@@ -118,6 +123,11 @@ struct State {
     double pending[VST3_HOST_MAX_PARAMS] = {};
     bool queued[VST3_HOST_MAX_PARAMS] = {};
     bool in_armed = false;
+#ifdef VST3_GRAPH_ISOLATION
+    struct worker *worker = nullptr;
+    int timeout_ms = 0;
+    uint32_t graph_audio_inputs = 0, graph_audio_outputs = 0;
+#endif
     VST3::Hosting::Module::Ptr        module;
     std::unique_ptr<PlugProvider>     provider;
     IPtr<IComponent>                  component;
@@ -253,6 +263,69 @@ static const char *vst3_host_scan_category_ctx(State *st, long i);
 static const char *vst3_host_scan_name_ctx(State *st, long i);
 static const char *vst3_host_scan_id_ctx(State *st, long i);
 static long vst3_host_scan_ctx(State *st, const char *path);
+
+#ifdef VST3_GRAPH_ISOLATION
+static void reset_host_state(State *st);
+
+static void graph_error(const char *operation, struct isolation_status status, const char *detail) {
+    isolation_graph_error(ERR, sizeof ERR, "VST3", operation, status, detail);
+}
+
+static void discard_graph_worker(State *st) {
+    int error = clap_isolation_dispose(st->worker);
+    st->worker = nullptr;
+    reset_host_state(st);
+    if (error) {
+        char prior[sizeof ERR];
+        memcpy(prior, ERR, sizeof prior);
+        set_err("%.800s; worker cleanup failed: %s", prior, strerror(error));
+    }
+}
+
+static bool graph_command(State *st, struct request request, const char *operation) {
+    struct isolation_status status;
+    char detail[CLAP_ISOLATION_ERROR_BYTES];
+    if (isolation_command(st->worker, request, st->timeout_ms, 0, &status, detail) == 0) return true;
+    graph_error(operation, status, detail);
+    discard_graph_worker(st);
+    return false;
+}
+
+static double graph_query(State *st, enum vst3_graph_query query, double id = 0, double value = 0) {
+    struct vst3_graph_data *data = &st->worker->audio->vst3;
+    data->id = id;
+    data->value = value;
+    data->result = NAN;
+    struct request request = {};
+    request.operation = VST3_GRAPH_QUERY;
+    request.vst3_query = query;
+    return graph_command(st, request, "query") ? data->result : NAN;
+}
+
+static double graph_render(State *st) {
+    struct isolation_buffers *audio = st->worker->audio;
+    for (long i = 0; i < st->block; i++)
+        for (long c = 0; c < st->chan; c++)
+            audio->input[i * st->chan + c] = st->in[c][i];
+
+    struct request request = {};
+    request.operation = PROCESS;
+    for (size_t i = 0; i < st->params.size(); i++) {
+        if (!st->queued[i]) continue;
+        st->queued[i] = false;
+        double value = std::max(0.0, std::min(1.0, st->pending[i]));
+        audio->updates[request.n_updates++] = { (double)st->params[i].id, value };
+    }
+    st->in_armed = false;
+    if (!graph_command(st, request, "process")) return NAN;
+    for (long i = 0; i < st->block; i++)
+        for (long c = 0; c < st->chan; c++)
+            st->out[c][i] = (float)audio->output[i * st->chan + c];
+    st->n_process++;
+    st->out_n = st->block;
+    return st->out_token = next_token(st, st->out_token);
+}
+#endif
 
 
 const char *vst3_host_last_error(void) { return ERR; }
@@ -508,10 +581,8 @@ static int vst3_host_open_ctx(State *st, const char *path, const char *class_id,
     return 0;
 }
 
-static void vst3_host_close_ctx(State *st) {
-    if (st->processor && st->processing) st->processor->setProcessing(false);
+static void reset_host_state(State *st) {
     st->processing = false;
-    if (st->component && st->open) st->component->setActive(false);
     st->pd.unprepare();
     st->pd.inputParameterChanges = nullptr;
     st->pd.outputParameterChanges = nullptr;
@@ -534,6 +605,24 @@ static void vst3_host_close_ctx(State *st) {
     st->plugin_id.clear();
     /* The class cache survives, as in the other hosts. */
     unload_ctx(st);
+}
+
+static void vst3_host_close_ctx(State *st) {
+#ifdef VST3_GRAPH_ISOLATION
+    if (st->worker) {
+        struct isolation_status status;
+        char detail[CLAP_ISOLATION_ERROR_BYTES];
+        ERR[0] = '\0';
+        if (clap_isolation_close(st->worker, st->timeout_ms, &status, detail) != 0)
+            graph_error("close", status, detail);
+        discard_graph_worker(st);
+        return;
+    }
+#endif
+    if (st->processor && st->processing) st->processor->setProcessing(false);
+    st->processing = false;
+    if (st->component && st->open) st->component->setActive(false);
+    reset_host_state(st);
 }
 
 static const char *vst3_host_plugin_name_ctx(State *st) { return st->plugin_name.c_str(); }
@@ -562,30 +651,63 @@ static const char *vst3_host_param_units_ctx(State *st, long i) { const ParamInf
 
 static double vst3_host_param_plain_ctx(State *st, double param_id, double normalized) {
     const ParamInfo *p = find_param_ctx(st, param_id);
+#ifdef VST3_GRAPH_ISOLATION
+    if (p && st->worker) return graph_query(st, VST3_GRAPH_PLAIN, param_id, normalized);
+#endif
     if (!p || !st->controller) return NAN;
     return st->controller->normalizedParamToPlain(p->id, normalized);
 }
 static double vst3_host_param_normalized_ctx(State *st, double param_id, double plain) {
     const ParamInfo *p = find_param_ctx(st, param_id);
+#ifdef VST3_GRAPH_ISOLATION
+    if (p && st->worker) return graph_query(st, VST3_GRAPH_NORMALIZED, param_id, plain);
+#endif
     if (!p || !st->controller) return NAN;
     return st->controller->plainParamToNormalized(p->id, plain);
 }
 static double vst3_host_param_value_ctx(State *st, double param_id) {
     const ParamInfo *p = find_param_ctx(st, param_id);
+#ifdef VST3_GRAPH_ISOLATION
+    if (p && st->worker) return graph_query(st, VST3_GRAPH_VALUE, param_id);
+#endif
     if (!p || !st->controller || !st->open) return NAN;
     return st->controller->getParamNormalized(p->id);
 }
 
-static double vst3_host_latency_ctx(State *st) { return st->open ? st->latency : 0.0; }
+static double vst3_host_latency_ctx(State *st) {
+#ifdef VST3_GRAPH_ISOLATION
+    if (st->worker) return graph_query(st, VST3_GRAPH_LATENCY);
+#endif
+    return st->open ? st->latency : 0.0;
+}
 static double vst3_host_sample_rate_ctx(State *st) { return st->open ? st->sample_rate : 0.0; }
 static double vst3_host_block_size_ctx(State *st) { return st->open ? (double)st->block : 0.0; }
 static double vst3_host_channels_ctx(State *st) { return st->open ? (double)st->chan : 0.0; }
 static double vst3_host_is_open_ctx(State *st) { return st->open ? 1.0 : 0.0; }
 static long   vst3_host_n_process_ctx(State *st) { return st->n_process; }
-static long   vst3_host_n_restart_requests_ctx(State *st) { return st->n_restart_reqs; }
-static long   vst3_host_n_plugin_edits_ctx(State *st) { return st->n_plugin_edits; }
+static long vst3_host_n_restart_requests_ctx(State *st) {
+#ifdef VST3_GRAPH_ISOLATION
+    if (st->worker) {
+        double count = graph_query(st, VST3_GRAPH_RESTARTS);
+        return count >= 0 && count <= 9007199254740991.0 ? (long)count : 0;
+    }
+#endif
+    return st->n_restart_reqs;
+}
+static long vst3_host_n_plugin_edits_ctx(State *st) {
+#ifdef VST3_GRAPH_ISOLATION
+    if (st->worker) {
+        double count = graph_query(st, VST3_GRAPH_EDITS);
+        return count >= 0 && count <= 9007199254740991.0 ? (long)count : 0;
+    }
+#endif
+    return st->n_plugin_edits;
+}
 
 static void vst3_host_reset_counters_ctx(State *st) {
+#ifdef VST3_GRAPH_ISOLATION
+    if (st->worker) graph_query(st, VST3_GRAPH_RESET_COUNTERS);
+#endif
     st->n_process = 0;
     st->steady = 0;
     st->n_restart_reqs = st->n_plugin_edits = 0;
@@ -656,7 +778,16 @@ static double vst3_process_ctx(State *st, double dep,
                     double id0, double v0, double id1, double v1,
                     double id2, double v2, double id3, double v3) {
     if (!st->open) { set_err("no plugin is open"); return NAN; }
-    if (!std::isfinite(dep) || (st->handle && !st->in_armed) || !token_matches(st, dep, st->in_token) || st->in_token == 0) return NAN;
+    if (!std::isfinite(dep) || (st->handle && !st->in_armed) || !token_matches(st, dep, st->in_token) || st->in_token == 0) {
+#ifdef VST3_GRAPH_ISOLATION
+        if (st->worker) {
+            st->out_token = 0;
+            st->out_n = 0;
+            set_err("isolated VST3 process: invalid or stale input token");
+        }
+#endif
+        return NAN;
+    }
 
     /* Only send what changed, through inputParameterChanges at offset 0,
      * mirrored into the controller so the two views agree. */
@@ -669,6 +800,9 @@ static double vst3_process_ctx(State *st, double dep,
         st->queued[k] = true;
         st->pending[k] = vals[i];
     }
+#ifdef VST3_GRAPH_ISOLATION
+    if (st->worker) return graph_render(st);
+#endif
     st->in_changes.clearQueue();
     st->out_changes.clearQueue();
     for (size_t k = 0; k < st->params.size(); k++) {
@@ -1043,10 +1177,16 @@ double vst3_out_valid_for(double handle, double dep) {
 
 double vst3_host_n_audio_in_for(double handle) {
     State *st = instance(handle);
+#ifdef VST3_GRAPH_ISOLATION
+    if (st && st->worker) return st->graph_audio_inputs;
+#endif
     return st && st->open && st->pd.numInputs > 0 ? st->pd.inputs[0].numChannels : 0;
 }
 double vst3_host_n_audio_out_for(double handle) {
     State *st = instance(handle);
+#ifdef VST3_GRAPH_ISOLATION
+    if (st && st->worker) return st->graph_audio_outputs;
+#endif
     return st && st->open && st->pd.numOutputs > 0 ? st->pd.outputs[0].numChannels : 0;
 }
 
@@ -1055,26 +1195,104 @@ long vst3_host_open_index_for(double handle) {
     return st && st->open ? st->open_index : -1;
 }
 
-double vst3_host_open_instance(const char *path, const char *id,
-                              double rate, double block, double channels) {
+static State *allocate_instance(double rate, double block, double channels) {
     if (!std::isfinite(rate) || rate <= 0 || !std::isfinite(block) || block < 1 ||
         block > VST3_HOST_MAX_BLOCK || std::floor(block) != block ||
         !std::isfinite(channels) || channels < 1 || channels > VST3_HOST_MAX_CHAN || std::floor(channels) != channels ||
         NEXT_HANDLE >= 9007199254740991.0) {
-        set_err("invalid VST3 instance configuration"); return NAN;
+        set_err("invalid VST3 instance configuration"); return nullptr;
     }
     State *st = new (std::nothrow) State;
-    if (!st) { set_err("out of memory opening VST3 instance"); return NAN; }
+    if (!st) { set_err("out of memory opening VST3 instance"); return nullptr; }
     st->handle = ++NEXT_HANDLE;
+    return st;
+}
+
+static double link_instance(State *st) {
+    st->next = INSTANCES;
+    INSTANCES = st;
+    return st->handle;
+}
+
+double vst3_host_open_instance(const char *path, const char *id,
+                              double rate, double block, double channels) {
+    State *st = allocate_instance(rate, block, channels);
+    if (!st) return NAN;
     if (vst3_host_open_ctx(st, path, id, rate, block, channels)) {
         vst3_host_close_ctx(st);
         delete st;
         return NAN;
     }
-    st->next = INSTANCES;
-    INSTANCES = st;
-    return st->handle;
+    return link_instance(st);
 }
+
+#ifdef VST3_GRAPH_ISOLATION
+static bool read_graph_metadata(State *st, const uint32_t *ids, int count) {
+    const auto &graph = st->worker->audio->vst3;
+    const auto &entry = graph.descriptor;
+    if (!entry.id[0] || entry.id[sizeof entry.id - 1] || entry.name[sizeof entry.name - 1] ||
+        graph.index < 0 || graph.audio_inputs > VST3_HOST_MAX_CHAN || graph.audio_outputs > VST3_HOST_MAX_CHAN) {
+        set_err("isolated VST3 open: invalid graph descriptor");
+        return false;
+    }
+    st->plugin_id = entry.id;
+    st->plugin_name = entry.name;
+    st->open_index = (long)graph.index;
+    st->graph_audio_inputs = graph.audio_inputs;
+    st->graph_audio_outputs = graph.audio_outputs;
+    for (int i = 0; i < count; i++) {
+        const auto &param = graph.parameters[i];
+        if (ids[i] == UINT32_MAX || find_param_ctx(st, ids[i]) ||
+            param.name[sizeof param.name - 1] || param.units[sizeof param.units - 1]) {
+            set_err("isolated VST3 open: invalid or duplicate graph parameter metadata");
+            return false;
+        }
+        st->params.push_back({ ids[i], param.min, param.max, param.initial, param.initial_normalized,
+                               param.steps, param.readonly != 0, param.bypass != 0, param.name, param.units });
+    }
+    return true;
+}
+
+double vst3_host_open_isolated_instance(const char *worker, const char *path, const char *id,
+                                       double rate, double block, double channels, int timeout_ms) {
+    ERR[0] = '\0';
+    if (!worker || worker[0] != '/' || !path || path[0] != '/' || timeout_ms <= 0) {
+        set_err("isolated VST3 requires absolute worker and bundle paths and a positive timeout in milliseconds");
+        return NAN;
+    }
+    State *st = allocate_instance(rate, block, channels);
+    if (!st) return NAN;
+    char detail[CLAP_ISOLATION_ERROR_BYTES];
+    st->worker = clap_isolation_start(worker, path, id ? id : "", detail);
+    if (!st->worker) {
+        set_err("isolated VST3 open: %s", detail);
+    } else {
+        uint32_t ids[ISOLATION_MAX_PARAMS];
+        struct isolation_status status;
+        int count = clap_isolation_open(st->worker, rate, (uint32_t)block, (uint32_t)channels,
+                                        timeout_ms, ids, &status, detail);
+        if (count < 0) {
+            graph_error("open", status, detail);
+        } else {
+            try {
+                if (read_graph_metadata(st, ids, count)) {
+                    st->sample_rate = rate;
+                    st->block = (long)block;
+                    st->chan = (long)channels;
+                    st->timeout_ms = timeout_ms;
+                    st->open = true;
+                    return link_instance(st);
+                }
+            } catch (const std::bad_alloc &) {
+                set_err("isolated VST3 open: out of memory recording graph metadata");
+            }
+        }
+        discard_graph_worker(st);
+    }
+    delete st;
+    return NAN;
+}
+#endif
 
 void vst3_host_close_instance(double handle) {
     State **link = &INSTANCES;

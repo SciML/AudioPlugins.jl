@@ -6,6 +6,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifndef _WIN32
+#include "isolation_socket.h"
+#endif
+
+#ifdef __APPLE__
+#include "isolation_monitor_macos.h"
+#endif
+
 struct isolation_host {
     long (*scan)(struct isolation_buffers *, const char *);
     long (*open)(struct isolation_buffers *, const struct request *, const char *, const char *);
@@ -71,7 +79,12 @@ static int isolation_worker_main(int argc, char **argv, const struct isolation_h
 #include <unistd.h>
 
 static int isolation_worker_main(int argc, char **argv, const struct isolation_host *host) {
+#ifdef __APPLE__
+    if (argc == 4) return isolation_monitor(argv);
+    if (argc != 5 || start_worker_watchdog(isolation_pid(argv[3]), isolation_pid(argv[4])) != 0) return EXIT_FAILURE;
+#else
     if (argc != 3) return EXIT_FAILURE;
+#endif
     int control = CLAP_ISOLATION_CONTROL_FD;
     int memory = CLAP_ISOLATION_MEMORY_FD;
     struct isolation_buffers *audio = mmap(NULL, sizeof *audio, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0);
@@ -80,13 +93,13 @@ static int isolation_worker_main(int argc, char **argv, const struct isolation_h
 
     for (;;) {
         struct request request;
-        ssize_t received = recv(control, &request, sizeof request, MSG_TRUNC);
+        ssize_t received = isolation_receive(control, &request, sizeof request, 0);
         if (received < 0 && errno == EINTR) continue;
         if (received != sizeof request) return EXIT_FAILURE;
 
         int64_t value;
         if (isolation_dispatch(audio, host, &request, argv[1], argv[2], &value) != 0) return EXIT_FAILURE;
-        if (send(control, &value, sizeof value, MSG_NOSIGNAL) != sizeof value) return EXIT_FAILURE;
+        if (send(control, &value, sizeof value, ISOLATION_NO_SIGNAL) != sizeof value) return EXIT_FAILURE;
         if (request.operation == CLOSE) return EXIT_SUCCESS;
     }
 }

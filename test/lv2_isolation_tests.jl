@@ -1,15 +1,9 @@
 using AudioPlugins, Test
+include("isolation_test_utils.jl")
 
 @testset "Offline LV2 isolation" begin
-    if Sys.islinux() && Sys.ARCH === :x86_64 && endswith(Sys.MACHINE, "-gnu")
-        project = dirname(Base.active_project())
-        for file in ("lv2_isolation_cases.jl", "lv2_graph_preference_cases.jl")
-            cases = joinpath(@__DIR__, file)
-            command = `bash -c 'ulimit -c 0 && exec "$@"' _ timeout --verbose --signal=KILL 90s $(Base.julia_cmd()) --project=$project --threads=2 $cases`
-            @test success(run(ignorestatus(command)))
-        end
-    elseif Sys.iswindows() && Sys.ARCH === :x86_64
-        @test_throws ArgumentError build_lv2_graph_isolation!(@__DIR__)
+    @test AudioPlugins._isolation_supported() == expected_worker_isolation()
+    if Sys.iswindows() && expected_worker_isolation()
         bundle = lv2_test_bundle()
         input = [0.5, -0.25, 0.75, -1.0]
         uri = "urn:audioplugins:test:gain"
@@ -27,8 +21,15 @@ using AudioPlugins, Test
                 @test get(ENV, "PATH", nothing) == parent_path
             end
         end
+    elseif expected_worker_isolation()
+        @test run_isolation_case("lv2_isolation_cases.jl")
     else
         @test_throws ArgumentError IsolatedLv2Instance("")
-        @test_throws ArgumentError build_lv2_graph_isolation!(@__DIR__)
+    end
+    @test AudioPlugins._graph_isolation_supported() == expected_graph_isolation()
+    if expected_graph_isolation()
+        @test run_isolation_case("lv2_graph_preference_cases.jl")
+    else
+        @test_throws ArgumentError("LV2 graph isolation requires x86_64 Linux with glibc") build_lv2_graph_isolation!(@__DIR__)
     end
 end

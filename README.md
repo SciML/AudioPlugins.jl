@@ -41,8 +41,9 @@ block processing, latency) and built by `export_plugin` from a step function:
 
 ## Opt-in CLAP process isolation
 
-For offline Julia processing on x86_64 Linux or Windows, use a separate worker for
-discovery, plugin initialization, processing, and teardown.
+For offline Julia processing on macOS, x86_64 or AArch64 Linux, or x86_64
+Windows, use a separate worker for discovery, plugin initialization,
+processing, and teardown.
 
 ```julia
 using AudioPlugins
@@ -56,9 +57,9 @@ end
 ```
 
 The first opt-in call builds the shipped helper and client in Scratch.
-It needs a compatible C compiler. Linux requires glibc 2.34 or newer and
-kernel 5.3 or newer with pidfds. Windows requires Windows 10 or later and a
-C11 compiler with MinGW-w64 8 or newer headers.
+It requires Clang on macOS or GCC or Clang on Linux. Linux needs glibc 2.34
+or newer and kernel 5.3 or newer with pidfds. Windows requires Windows 10 or
+later and a C11 compiler with MinGW-w64 8 or newer headers.
 On a worker failure the caller receives an `IsolatedClapError` and the worker's
 plugin state is discarded. The worker runs with the caller's privileges.
 The default API uses in-process hosting.
@@ -487,8 +488,8 @@ deactivates the others (a sidechain input, event buses); no editor is ever creat
   the Julia process down with it. Opt-in [CLAP](#opt-in-clap-process-isolation),
   [LV2](docs/src/hosting.md#isolated-lv2-hosting), and
   [VST3](docs/src/hosting.md#isolated-vst3-hosting) workers contain crashes during
-  offline calls from Julia on x86_64 Linux and Windows. The workers share the
-  caller's privileges.
+  offline calls from Julia on macOS, x86_64 or AArch64 Linux, and x86_64 Windows.
+  The workers share the caller's privileges.
 - **The synchronous offline hosts do not provide realtime discipline.** CLAP and VST3 alike
   ask a host to keep an audio thread that never blocks and never allocates (VST3 additionally distinguishes
   the main thread from the processing thread; the synchronous offline host calls everything from whichever

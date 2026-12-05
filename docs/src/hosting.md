@@ -495,33 +495,45 @@ at a block boundary. Repeating an unchanged value sends no event. Each
 instance keeps the plugin state between blocks. Use the do-block form or call
 [`clap_close!`](@ref) in `finally`.
 
-This offline Julia API supports x86_64 Linux and Windows. Linux needs
-kernel 5.3 or newer with working pidfds, glibc 2.34 or newer, and a GCC- or
-Clang-compatible C11 compiler. Windows needs Windows 10 or later and a
-C11 compiler with MinGW-w64 8 or newer headers. The API builds the shipped C
-worker and client once per Julia process on first use in an executable Scratch
-directory.
-The Julia caller and worker exchange audio through a shared mapping.
-On Linux, plugin stdout and stderr use the caller's standard streams.
+This offline Julia API supports Apple silicon and Intel macOS with Clang.
+On x86_64 and AArch64 Linux, it requires kernel 5.3 or newer, working pidfds,
+glibc 2.34 or newer, and GCC or Clang. On x86_64 Windows, it requires Windows 10
+or later and a C11 compiler with MinGW-w64 8 or newer headers. It builds the
+shipped C worker and client once per Julia process on first use in an executable
+Scratch directory. The Julia caller and worker exchange audio through a shared
+mapping. On macOS and Linux, plugin stdout and stderr use the caller's standard
+streams.
 
 Each command has its own deadline. A worker exit, timeout, or host failure
 is reported as an [`IsolatedClapError`](@ref) with the command and any
 observed exit status or signal. A failed processing session discards plugin
-state and in-flight output. Start a new instance to retry. On Linux, cleanup
+state and in-flight output. Start a new instance to retry.
+
+On Linux, cleanup
 manages the direct worker through its pidfd. If signal delivery fails, the
 client releases the parent IPC, makes a nonblocking attempt to reap the
 child, and reports an IPC error. The Linux worker can still be alive after
-signal delivery fails. Leave child reaping to the isolation
-client. If another reaper collects a worker, its exit status can be
-unavailable, and a fast startup exit can fail during launch. On Linux,
-plugin-created processes have their own lifetimes.
+signal delivery fails. A separate reaper can make a worker's exit status
+unavailable or retire a fast-exiting worker during launch.
+
+On macOS, a dedicated monitor owns and reaps the worker and reports its exit
+status over a private socket. The worker can
+terminate itself when it loses contact with the monitor or caller. The macOS
+client waits up to one additional second for cleanup and reports monitor
+failures as IPC errors. It uses the monitor's audit token to terminate a
+stalled monitor when the operating system grants access to the token. If
+the token is unavailable or signalling fails, the monitor can remain alive
+until it exits and the deferred reaper can collect it. If the reaper cannot
+start, the IPC error reports that failure and the monitor can remain unreaped
+until the Julia process exits. On Linux and macOS, plugin-created processes
+have their own lifetimes. Leave child reaping to the isolation client.
 
 On Windows, the client monitors the worker's process handle. Closing the
 last handle to the job object terminates processes still assigned to the job.
 
 The worker runs with the caller's privileges and uses the same machine and
 filesystem. Isolation provides crash containment for offline CLAP on the
-supported platform. Live audio and generated graphs use their own host APIs.
+supported platforms. Live audio and generated graphs use their own host APIs.
 
 ```@docs
 IsolatedClapInstance
@@ -663,6 +675,47 @@ IsolatedVst3Instance
 IsolatedVst3Error
 vst3_scan_isolated
 vst3_process!
+```
+
+## Isolated VST3 in generated graphs
+
+[`build_vst3_graph_isolation!`](@ref) builds an offline VST3 host library and
+worker for x86_64 Linux. Supply the SDK include and static library paths
+using the same layout as [`vst3_test_bundle`](@ref). Graph compilation binds
+the existing named scalar-double `vst3_*_for` symbols to the returned
+library. At setup, the driver selects isolation by opening a handle with
+`vst3_host_open_isolated_instance`. The library also accepts ordinary
+handles from `vst3_host_open_instance`, including in the same graph.
+
+```julia
+using AudioPlugins
+
+const VST3_GRAPH = build_vst3_graph_isolation!("build", sdk_paths)
+const VST3_GRAPH_LIB = VST3_GRAPH.library
+
+open_effect(bundle, class_id) = ccall(
+    (:vst3_host_open_isolated_instance, VST3_GRAPH_LIB), Cdouble,
+    (Cstring, Cstring, Cstring, Cdouble, Cdouble, Cdouble, Cint),
+    VST3_GRAPH.worker, abspath(bundle), class_id, 48000, 512, 1, 2000,
+)
+```
+
+In the graph, chain `vst3_in_tone_for` or `vst3_in_copy_for`, optionally
+`vst3_expect_for` and `vst3_set_param_for`, then `vst3_process_for` and the
+token-based output readers. Use normalized control inputs and serialize
+driver and graph calls. The worker keeps plugin state between blocks and
+reports latency in samples. Resetting diagnostic counters preserves the
+worker's sample clock. Its deadline covers each command. A worker
+failure closes the handle's session, returns `NaN` from the failed scalar
+operation, and leaves a diagnostic in `vst3_host_last_error`. Release
+handles with `vst3_host_close_instance` and open a fresh handle to retry.
+
+C drivers can define `VST3_GRAPH_ISOLATION` before including
+`csrc/vst3_host.h`. Keep the library and worker together when moving a build.
+The package's ordinary Julia graph operators use the registered VST3 host.
+
+```@docs
+build_vst3_graph_isolation!
 ```
 
 ## Several CLAP effects at once

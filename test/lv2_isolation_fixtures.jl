@@ -4,14 +4,15 @@ const INPUT = [0.5, -0.25, 1.0, -0.5]
 function build_fault_bundle(dir)
     source = joinpath(@__DIR__, "plugins")
     bundle = mkpath(joinpath(dir, "fault.lv2"))
-    binary = joinpath(bundle, "fault.so")
+    name = Sys.isapple() ? "fault.dylib" : "fault.so"
+    binary = joinpath(bundle, name)
     run(`$(AudioPlugins._c_compiler()) -std=gnu11 -O2 -fPIC -shared -DAP_TEST_LV2_ISOLATION -o $binary $(joinpath(source, "ap_test_lv2.c"))`)
     cp(joinpath(source, "ap_test_lv2.ttl"), joinpath(bundle, "fault.ttl"))
     write(
         joinpath(bundle, "manifest.ttl"), """
         @prefix lv2: <http://lv2plug.in/ns/lv2core#> .
         @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-        <$GAIN> a lv2:Plugin ; lv2:binary <fault.so> ; rdfs:seeAlso <fault.ttl> .
+        <$GAIN> a lv2:Plugin ; lv2:binary <$name> ; rdfs:seeAlso <fault.ttl> .
         """
     )
     return lv2_default_path(dir)
