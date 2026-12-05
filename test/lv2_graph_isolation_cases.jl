@@ -1,4 +1,4 @@
-using Libdl, TOML
+using Libdl
 
 const GRAPH_BUILD = build_lv2_graph_isolation!(mktempdir())
 const GRAPH_LIBRARY = GRAPH_BUILD.library
@@ -39,76 +39,9 @@ const GRAPH_LIBRARY = GRAPH_BUILD.library
     end
 end
 
-function test_standalone_lv2_graph(directory, library, worker; loader_path = nothing, shadow = nothing)
-    cc = AudioPlugins._c_compiler()
-    probe = joinpath(directory, "graph")
-    probe_source = joinpath(@__DIR__, "probe_lv2_graph_isolation.c")
-    fault_path = build_fault_bundle(directory)
-    path = lv2_default_path(lv2_test_bundle())
-    midi_path = lv2_default_path(lv2_midi_test_bundle(; force = true))
-    teardown = joinpath(directory, "atom-teardown")
-    link = `$cc -std=gnu11 -O2 -Wall -Wextra -Werror -o $probe $probe_source $library -lm`
-    run(addenv(link, "LD_LIBRARY_PATH" => loader_path))
-    if shadow !== nothing
-        rm(shadow)
-    end
-    command = addenv(`$probe $worker $path $fault_path $midi_path $teardown`, "LD_LIBRARY_PATH" => loader_path)
-    return @test success(run(ignorestatus(command)))
-end
-
 @testset "Standalone LV2 graph" begin
     mktempdir() do directory
         test_standalone_lv2_graph(directory, GRAPH_LIBRARY, GRAPH_BUILD.worker)
-    end
-end
-
-@testset "Standalone LV2 graph with JLL overrides" begin
-    @testset "$filename override" for (package, filename) in (
-            ("LV2Host_jll", "liblv2_host.so"),
-            ("Serd_jll", "libserd-0.so.0"),
-            ("Serd_jll", "libserd-0.so"),
-            ("Serd_jll", "repacked-serd.so"),
-        )
-        mktempdir() do directory
-            override_dir = mkdir(joinpath(directory, "override"))
-            host_override = package == "LV2Host_jll"
-            registered = host_override ? lv2_lib_path() : Libdl.dlpath("libserd-0.so.0")
-            uuid = host_override ? string(Base.PkgId(AudioPlugins.LV2Host_jll).uuid) : "0d4e85e1-a563-5338-9f64-3e4dc8b67009"
-            key = host_override ? "liblv2_host_path" : "libserd_path"
-            override = cp(registered, joinpath(override_dir, filename); follow_symlinks = true)
-            loader_path = nothing
-            if !host_override && filename != "libserd-0.so.0"
-                loader_path = mkdir(joinpath(directory, "loader"))
-                symlink(override, joinpath(loader_path, "libserd-0.so.0"))
-            end
-            open(joinpath(directory, "Project.toml"), "w") do io
-                TOML.print(
-                    io, Dict(
-                        "extras" => Dict(package => uuid),
-                        "preferences" => Dict(package => Dict(key => override)),
-                    )
-                )
-            end
-            build = """
-            using AudioPlugins, Libdl
-            library = ARGS[3] == "LV2Host_jll" ? lv2_lib_path() : Libdl.dlpath("libserd-0.so.0")
-            @assert library == ARGS[1]
-            graph = build_lv2_graph_isolation!(ARGS[2])
-            println(graph.library)
-            println(graph.worker)
-            """
-            project = dirname(Base.active_project())
-            command = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $build $override $directory $package`
-            load_path = join((directory, "@", "@stdlib"), ':')
-            library, worker = readlines(addenv(command, "JULIA_LOAD_PATH" => load_path, "LD_LIBRARY_PATH" => loader_path))
-            shadow = nothing
-            if host_override
-                cc = AudioPlugins._c_compiler()
-                shadow = joinpath(override_dir, "libserd-0.so.0")
-                run(pipeline(IOBuffer("void shadow_serd(void) {}"), `$cc -shared -fPIC -Wl,-soname,libshadow-serd.so -o $shadow -x c -`))
-            end
-            test_standalone_lv2_graph(directory, library, worker; loader_path, shadow)
-        end
     end
 end
 

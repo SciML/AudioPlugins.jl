@@ -1,4 +1,8 @@
 using Lilv_jll: Lilv_jll, liblilv
+using Serd_jll: libserd
+using Sord_jll: libsord
+using Sratom_jll: libsratom
+using Zix_jll: libzix
 
 export IsolatedLv2Instance, IsolatedLv2Error, lv2_process!
 export build_lv2_graph_isolation!
@@ -31,7 +35,7 @@ function build_lv2_graph_isolation!(directory::AbstractString)
     header_dir = joinpath(dirname(dirname(library)), "include", "lilv-0")
     vendor_dir = joinpath(dirname(LV2_SRC), "vendor")
     graph_search_path = Lilv_jll.LIBPATH[]
-    dependencies = map(Libdl.dlpath, ("libserd-0.so.0", "libsord-0.so.0", "libsratom-0.so.0", "libzix-0.so.0"))
+    dependencies = abspath.((libserd, libsord, libsratom, libzix))
     host_options = [
         "-DLV2_GRAPH_ISOLATION", "-I$vendor_dir", "-I$header_dir", library,
         # Lilv's RUNPATH covers its own artifact directory, so list its JLL libraries as direct dependencies.
