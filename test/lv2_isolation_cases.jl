@@ -75,6 +75,23 @@ end
             end
         end
 
+        @testset "isolated parameters match in-process parameters" begin
+            for uri in (GAIN, "urn:audioplugins:test:onepole", "urn:audioplugins:test:merge")
+                lv2_open!(ordinary; uri, block_size = length(INPUT))
+                expected = try
+                    lv2_params()
+                finally
+                    lv2_close!()
+                end
+                IsolatedLv2Instance(ordinary; uri, block_size = length(INPUT)) do worker
+                    @test isequal(lv2_params(worker), expected)
+                end
+            end
+            worker = IsolatedLv2Instance(ordinary; uri = GAIN, block_size = length(INPUT))
+            lv2_close!(worker)
+            @test only(lv2_params(worker)).max == 4.0
+        end
+
         withenv(MODE => "open") do
             expect_failure(:open, :worker_exit; exit_code = 86) do
                 IsolatedLv2Instance(path; uri = GAIN)

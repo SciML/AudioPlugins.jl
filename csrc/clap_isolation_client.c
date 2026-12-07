@@ -315,6 +315,20 @@ int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t fram
     return count;
 }
 
+int clap_isolation_lv2_parameter(struct worker *worker, uint32_t index, uint32_t *id, double *minimum, double *maximum,
+                                 double *initial, char *name, size_t name_size, char *symbol, size_t symbol_size) {
+    if (!worker || !worker_active(worker) || index >= CLAP_HOST_MAX_PARAMS) return -1;
+    const struct isolation_buffers *audio = worker->audio;
+    const struct graph_parameter *parameter = &audio->lv2_graph.parameters[index];
+    *id = audio->parameter_ids[index];
+    *minimum = parameter->min;
+    *maximum = parameter->max;
+    *initial = parameter->initial;
+    snprintf(name, name_size, "%s", parameter->name);
+    snprintf(symbol, symbol_size, "%s", audio->lv2_graph.symbols[index]);
+    return 0;
+}
+
 int clap_isolation_process(struct worker *worker, const double *input, double *output, uint32_t samples,
                            const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
                            struct isolation_status *status, char *error) {
