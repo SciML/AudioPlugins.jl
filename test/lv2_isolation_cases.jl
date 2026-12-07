@@ -92,6 +92,13 @@ end
             @test only(lv2_params(worker)).max == 4.0
         end
 
+        @testset "worker text is read within its fields" begin
+            probe = joinpath(dir, "text_probe")
+            source = joinpath(@__DIR__, "probe_lv2_isolation_text.c")
+            run(`$(AudioPlugins._c_compiler()) -std=gnu11 -O1 -g -Wall -Wextra -Werror -o $probe $source`)
+            @test success(run(ignorestatus(`$probe`)))
+        end
+
         withenv(MODE => "open") do
             expect_failure(:open, :worker_exit; exit_code = 86) do
                 IsolatedLv2Instance(path; uri = GAIN)

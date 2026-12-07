@@ -324,8 +324,9 @@ int clap_isolation_lv2_parameter(struct worker *worker, uint32_t index, uint32_t
     *minimum = parameter->min;
     *maximum = parameter->max;
     *initial = parameter->initial;
-    snprintf(name, name_size, "%s", parameter->name);
-    snprintf(symbol, symbol_size, "%s", audio->lv2_graph.symbols[index]);
+    /* The fields are written by the worker, so read at most their size even if a NUL is missing. */
+    snprintf(name, name_size, "%.*s", (int)sizeof parameter->name, parameter->name);
+    snprintf(symbol, symbol_size, "%.*s", (int)sizeof audio->lv2_graph.symbols[index], audio->lv2_graph.symbols[index]);
     return 0;
 }
 

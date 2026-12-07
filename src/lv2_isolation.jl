@@ -127,9 +127,13 @@ function _lv2_isolation_parameters(build, native, count)
             native, index, id, pointer(bounds, 1), pointer(bounds, 2), pointer(bounds, 3),
             pointer(name), length(name), pointer(symbol), length(symbol)
         )
-        status == 0 || error("LV2 isolation worker returned no parameter $index")
+        status == 0 ||
+            throw(IsolatedLv2Error(:open, :ipc_error, nothing, nothing, "worker returned no parameter $index"))
+        text = (_isolation_cstring(name), _isolation_cstring(symbol))
+        all(field -> field !== nothing && isvalid(field), text) ||
+            throw(IsolatedLv2Error(:open, :host_error, nothing, nothing, "invalid LV2 parameter text for port $(id[])"))
         (
-            id = Float64(id[]), name = unsafe_string(pointer(name)), symbol = unsafe_string(pointer(symbol)),
+            id = Float64(id[]), name = text[1], symbol = text[2],
             min = bounds[1], max = bounds[2], default = bounds[3],
         )
     end
