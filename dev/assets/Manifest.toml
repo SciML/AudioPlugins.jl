@@ -41,7 +41,7 @@ version = "1.11.0"
 deps = ["CLAPHost_jll", "LV2Host_jll", "Libdl", "Lilv_jll", "Scratch", "Serd_jll", "Sord_jll", "Sratom_jll", "TOML", "VST3Host_jll", "Zix_jll", "lv2_jll"]
 path = "/home/runner/_work/AudioPlugins.jl/AudioPlugins.jl"
 uuid = "83119930-5344-4127-8689-15f5870d6d1a"
-version = "1.9.0"
+version = "1.10.0"
 
     [deps.AudioPlugins.extensions]
     AudioPluginsJuliaCExt = "JuliaC"
@@ -55,10 +55,10 @@ version = "1.11.0"
 
 [[deps.CLAPHost_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
-git-tree-sha1 = "dbbeebd9db96061d998ec42ee280dbc09141ce41"
+git-tree-sha1 = "5287bcc5649674394f32f9c6302a152d42b5f7cb"
 registries = "General"
 uuid = "c9c4f589-041a-5a1c-a149-a4cdc6e5211b"
-version = "1.8.2+0"
+version = "1.9.0+0"
 
 [[deps.CodecZlib]]
 deps = ["TranscodingStreams", "Zlib_jll"]
@@ -208,10 +208,10 @@ version = "1.2.35+0"
 
 [[deps.LV2Host_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl", "Lilv_jll"]
-git-tree-sha1 = "5aacebf867ddd7a1c0be2f78eaf73098ecc1f1b0"
+git-tree-sha1 = "79880b5c1cf00bde9a1850cab82f03c2cae5eda1"
 registries = "General"
 uuid = "a1fb6e78-af1d-557a-bd91-b38940fc92f3"
-version = "1.8.2+0"
+version = "1.9.0+0"
 
 [[deps.LazilyInitializedFields]]
 git-tree-sha1 = "0f2da712350b020bc3957f269c9caad516383ee0"
@@ -481,10 +481,10 @@ version = "1.11.0"
 
 [[deps.VST3Host_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "JLLWrappers", "Libdl"]
-git-tree-sha1 = "46baf14d0b1d7e51a8c199ec323acc1f92e19d8d"
+git-tree-sha1 = "c5e41b35c4f3b0aa4407105af7af835839b446ea"
 registries = "General"
 uuid = "8b4e5a1f-1c28-515c-95ad-97e06c9f19bd"
-version = "1.8.2+0"
+version = "1.9.0+0"
 
 [[deps.X42Darc_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl", "lv2_jll"]
