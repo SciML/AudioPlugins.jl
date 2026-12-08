@@ -96,6 +96,7 @@ mutable struct IsolatedLv2Instance <: _IsolatedInstance
     const timeout::Cint
     const samples::Int
     const param_ids::Set{UInt32}
+    const parameters::Vector{@NamedTuple{id::Float64, name::String, symbol::String, min::Float64, max::Float64, default::Float64}}
 end
 
 _isolation_error_type(::IsolatedLv2Instance) = IsolatedLv2Error
@@ -113,6 +114,31 @@ function _isolation_lv2_path(path)
     return join(resolved, LV2_PATH_SEP)
 end
 
+function _lv2_isolation_parameters(build, native, count)
+    accessor = Libdl.dlsym(build.library, :clap_isolation_lv2_parameter)
+    id = Ref{UInt32}()
+    bounds = Vector{Cdouble}(undef, 3)
+    name = Vector{UInt8}(undef, 256)
+    symbol = Vector{UInt8}(undef, 128)
+    return map(0:(count - 1)) do index
+        status = GC.@preserve bounds name symbol ccall(
+            accessor, Cint,
+            (Ptr{Cvoid}, UInt32, Ref{UInt32}, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{UInt8}, Csize_t, Ptr{UInt8}, Csize_t),
+            native, index, id, pointer(bounds, 1), pointer(bounds, 2), pointer(bounds, 3),
+            pointer(name), length(name), pointer(symbol), length(symbol)
+        )
+        status == 0 ||
+            throw(IsolatedLv2Error(:open, :ipc_error, nothing, nothing, "worker returned no parameter $index"))
+        text = (_isolation_cstring(name), _isolation_cstring(symbol))
+        all(field -> field !== nothing && isvalid(field), text) ||
+            throw(IsolatedLv2Error(:open, :host_error, nothing, nothing, "invalid LV2 parameter text for port $(id[])"))
+        (
+            id = Float64(id[]), name = text[1], symbol = text[2],
+            min = bounds[1], max = bounds[2], default = bounds[3],
+        )
+    end
+end
+
 function IsolatedLv2Instance(
         lv2_path::AbstractString; uri::AbstractString = "", sample_rate::Real = 48000,
         block_size::Integer = 512, channels::Integer = 1, timeout::Real = 5
@@ -125,13 +151,27 @@ function IsolatedLv2Instance(
     path = _isolation_lv2_path(lv2_path)
     build = _lv2_isolation_build()
     return _open_isolation(build, path, uri, rate, frames, host_channels, deadline, IsolatedLv2Error, "LV2") do native, ids
-        IsolatedLv2Instance(build, ReentrantLock(), native, deadline, frames * host_channels, ids)
+        IsolatedLv2Instance(
+            build, ReentrantLock(), native, deadline, frames * host_channels, ids,
+            _lv2_isolation_parameters(build, native, length(ids))
+        )
     end
 end
 
 IsolatedLv2Instance(f::Function, path::AbstractString; kwargs...) = _with_isolation(f, IsolatedLv2Instance(path; kwargs...))
 lv2_close!(instance::IsolatedLv2Instance) = _close_isolation_instance(instance)
 lv2_is_open(instance::IsolatedLv2Instance) = _isolation_is_open(instance)
+
+"""
+    lv2_params(instance::IsolatedLv2Instance) -> Vector{@NamedTuple{id, name, symbol, min, max, default}}
+
+The control input ports of the plugin hosted by `instance`, with the same fields
+and values as `lv2_params` of an in-process instance. `id` is the port index
+accepted by [`lv2_process!`](@ref); `min`, `max` and `default` are `NaN` when the
+manifest does not give them. The values are read when the instance opens, so
+the call needs no worker command and works after the instance closes.
+"""
+lv2_params(instance::IsolatedLv2Instance) = copy(instance.parameters)
 
 """
     lv2_process!(instance::IsolatedLv2Instance, samples; params = ()) -> Vector{Float64}

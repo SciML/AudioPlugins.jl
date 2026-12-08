@@ -186,6 +186,9 @@ CLAP_ISOLATION_API int clap_isolation_scan(struct worker *worker, int timeout_ms
                         struct isolation_status *status, char *error);
 CLAP_ISOLATION_API int clap_isolation_open(struct worker *worker, double sample_rate, uint32_t frames, uint32_t channels,
                         int timeout_ms, uint32_t *ids, struct isolation_status *status, char *error);
+CLAP_ISOLATION_API int clap_isolation_lv2_parameter(struct worker *worker, uint32_t index, uint32_t *id, double *minimum,
+                                    double *maximum, double *initial, char *name, size_t name_size, char *symbol,
+                                    size_t symbol_size);
 CLAP_ISOLATION_API int clap_isolation_process(struct worker *worker, const double *input, double *output, uint32_t samples,
                            const struct parameter_update *updates, uint32_t n_updates, int timeout_ms,
                            struct isolation_status *status, char *error);

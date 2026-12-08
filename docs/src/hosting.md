@@ -605,7 +605,9 @@ end
 # [0.25, -0.5, 0.125, 0.375]
 ```
 
-The worker supports audio and control-input parameters. Commands accept the
+The worker supports audio and control-input parameters, and
+[`lv2_params`](@ref) reports their port index, name, symbol and range as it does for
+an in-process instance. Commands accept the
 same block and channel limits and use the same deadlines, platform requirements,
 and cleanup as [Isolated CLAP hosting](@ref). A worker exit or hang fails the
 operation with [`IsolatedLv2Error`](@ref). Open a fresh instance to retry.
@@ -616,6 +618,7 @@ directories and includes the caller's `PATH`.
 IsolatedLv2Instance
 IsolatedLv2Error
 lv2_process!
+lv2_params(::IsolatedLv2Instance)
 ```
 
 ## Isolated LV2 in generated graphs

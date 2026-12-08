@@ -20,8 +20,17 @@ static long open_plugin(struct isolation_buffers *audio, const struct request *r
         if (!(id >= 0 && id < LV2_HOST_MAX_PORTS) || trunc(id) != id) return -1;
         audio->parameter_ids[i] = (uint32_t)id;
     }
+    struct lv2_graph_metadata *metadata = &audio->lv2_graph;
+    for (long i = 0; i < count; i++) {
+        struct graph_parameter *param = &metadata->parameters[i];
+        param->min = lv2_host_param_min(i);
+        param->max = lv2_host_param_max(i);
+        param->initial = lv2_host_param_default(i);
+        snprintf(param->name, sizeof param->name, "%s", lv2_host_param_name(i));
+        snprintf(metadata->symbols[i], sizeof metadata->symbols[i], "%s", lv2_host_param_symbol(i));
+    }
 #ifdef LV2_GRAPH_WORKER
-    struct lv2_graph_metadata *graph = &audio->lv2_graph;
+    struct lv2_graph_metadata *graph = metadata;
     snprintf(graph->uri, sizeof graph->uri, "%s", lv2_host_plugin_uri());
     snprintf(graph->name, sizeof graph->name, "%s", lv2_host_plugin_name());
     graph->index = -1;
@@ -36,14 +45,6 @@ static long open_plugin(struct isolation_buffers *audio, const struct request *r
     graph->audio_in = (long)lv2_host_n_audio_in();
     graph->audio_out = (long)lv2_host_n_audio_out();
     graph->atom_ports = (long)lv2_host_n_atom_ports();
-    for (long i = 0; i < count; i++) {
-        struct graph_parameter *param = &graph->parameters[i];
-        param->min = lv2_host_param_min(i);
-        param->max = lv2_host_param_max(i);
-        param->initial = lv2_host_param_default(i);
-        snprintf(param->name, sizeof param->name, "%s", lv2_host_param_name(i));
-        snprintf(graph->symbols[i], sizeof graph->symbols[i], "%s", lv2_host_param_symbol(i));
-    }
 #endif
     return count;
 }
