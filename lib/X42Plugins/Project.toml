@@ -1,7 +1,7 @@
 name = "X42Plugins"
 uuid = "297536de-37a4-4356-b273-3a424947924d"
 authors = ["JuliaHub, Inc. and contributors"]
-version = "1.0.0"
+version = "1.0.1"
 
 [deps]
 AudioPlugins = "83119930-5344-4127-8689-15f5870d6d1a"
