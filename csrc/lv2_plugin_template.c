@@ -71,7 +71,6 @@ typedef struct {
     ap_pars_t    pars;
     ap_mem_t     mem[AP_CHANNELS];
     double       held[AP_CHANNELS];      /* last present output, for a sub-clock output */
-    double       values[AP_N_PARAMS + 1];
     const float *ctrl[AP_N_PARAMS + 1];
     const float *in[AP_CHANNELS];
     float       *out[AP_CHANNELS];
@@ -83,11 +82,11 @@ static double round_half_away(double v) {
 }
 
 static void set_param(inst_t *s, int index, double v) {
+    (void)s;
     const ap_param_info_t *info = &PARAM_INFO[index];
     if (v < info->min) v = info->min;
     if (v > info->max) v = info->max;
     if (info->stepped) v = round_half_away(v);
-    s->values[index] = v;
     switch (index) {
     @PARAM_APPLY@
     default: break;
