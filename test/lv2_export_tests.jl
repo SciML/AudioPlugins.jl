@@ -324,6 +324,26 @@ as_float(x) = Float64(Float32(x))
         @test process(x, (0, 2.0)) == x .* 2
     end
 
+    @testset "a stereo gain with no control ports" begin
+        fixed_gain = PluginSpec(;
+            id = "org.sciml.audioplugins.fixture.lv2fixedgain", name = "Fixed Gain",
+            base = gain_spec.base, pars = gain_spec.pars, step = gain_spec.step,
+            inputs = gain_spec.inputs, constants = ["gain" => 0.5]
+        )
+        build(fixed_gain, "fixed_gain")
+        lv2_open!(
+            LV2_PATH; uri = AP.lv2_plugin_uri(fixed_gain), sample_rate = 48000,
+            block_size = 64, channels = 2
+        )
+        @test isempty(lv2_params())
+        @test AP.lv2_n_audio_in() == 2 && AP.lv2_n_audio_out() == 2
+        x = signal(128)
+        t = lv2_fill!(x; channels = 2)
+        o = AP.lv2_process(t, -1, 0, -1, 0, -1, 0, -1, 0)
+        @test lv2_out(o; channel = 0) == x[1:2:end] .* 0.5
+        @test lv2_out(o; channel = 1) == x[2:2:end] .* 0.5
+    end
+
     lv2_close!()
 
     @testset "LV2 authoring builds a C step only, and says so" begin
