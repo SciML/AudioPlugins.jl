@@ -73,8 +73,6 @@ typedef struct {
     ap_mem_t      mem[AP_CHANNELS];
     double        values[AP_N_PARAMS + 1];
     double        held[AP_CHANNELS];    /* last present output, for a sub-clock output */
-    int           activated;
-    int           processing;
 } inst_t;
 
 static int param_index(uint32_t id) {
@@ -322,22 +320,14 @@ static bool plug_activate(const clap_plugin_t *p, double sr, uint32_t minf, uint
     if (!(sr > 0.0)) return false;
     @ON_ACTIVATE@
     reset_state(s);
-    s->activated = 1;
     return true;
 }
 
-static void plug_deactivate(const clap_plugin_t *p) {
-    ((inst_t *)p->plugin_data)->activated = 0;
-}
+static void plug_deactivate(const clap_plugin_t *p) { (void)p; }
 
-static bool plug_start(const clap_plugin_t *p) {
-    ((inst_t *)p->plugin_data)->processing = 1;
-    return true;
-}
+static bool plug_start(const clap_plugin_t *p) { (void)p; return true; }
 
-static void plug_stop(const clap_plugin_t *p) {
-    ((inst_t *)p->plugin_data)->processing = 0;
-}
+static void plug_stop(const clap_plugin_t *p) { (void)p; }
 
 static void plug_reset(const clap_plugin_t *p) { reset_state(p->plugin_data); }
 
