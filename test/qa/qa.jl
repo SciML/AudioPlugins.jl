@@ -1,4 +1,4 @@
-using SciMLTesting, AudioPlugins, Test
+using SciMLTesting, AudioPlugins
 
 # An extension module exists only once its trigger package is loaded, so loading
 # JuliaC here is what makes the checks below cover `ext/` and not just `src/`.
