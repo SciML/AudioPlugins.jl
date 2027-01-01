@@ -116,9 +116,12 @@ static LV2_Handle instantiate(const LV2_Descriptor *desc, double rate,
 
 static void connect_port(LV2_Handle handle, uint32_t port, void *data) {
     inst_t *s = (inst_t *)handle;
+#if AP_N_PARAMS > 0
     if (port < (uint32_t)AP_PORT_AUDIO_IN) {
         s->ctrl[port] = (const float *)data;
-    } else if (port < (uint32_t)AP_PORT_AUDIO_OUT) {
+    } else
+#endif
+    if (port < (uint32_t)AP_PORT_AUDIO_OUT) {
         s->in[port - AP_PORT_AUDIO_IN] = (const float *)data;
     } else if (port < (uint32_t)AP_PORT_LATENCY) {
         s->out[port - AP_PORT_AUDIO_OUT] = (float *)data;
